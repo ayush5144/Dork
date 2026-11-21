@@ -33,3 +33,10 @@
 - roadmap.md: status for milestones 1–4 and what is left
 - setup.md, README.md, CLAUDE.md: app build, --run, structure and UI conventions
 
+## 2026-11-21 — Scrolling tabs, workspace title, instant new workspace
+
+- TabBarView scrolls sideways past a 150 pt minimum; workspace name and folder shown above the tabs
+- ⌘N / + make a home-folder workspace named "Dork", "Dork 2", …; ⌘O opens a folder as a workspace; workspaces may share a folder
+- ⌃1–⌃9 hint hidden with a single workspace; saved "Home" workspaces are renamed "Dork"
+- architecture.md: Layout (sidebar, center) and shortcuts table updated
+

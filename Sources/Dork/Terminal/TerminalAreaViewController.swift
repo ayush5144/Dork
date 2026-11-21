@@ -5,6 +5,8 @@ import AppKit
 @MainActor
 final class TerminalAreaViewController: NSViewController {
     private let tabBar = TabBarView()
+    /// The active workspace's name and folder, centered in the title-bar strip above the tabs.
+    private let workspaceTitle = Theme.label("", size: 12.5)
     private let container = NSView()
     private let emptyState = NSStackView()
     private var shownTabID: UUID?
@@ -23,11 +25,17 @@ final class TerminalAreaViewController: NSViewController {
         emptyState.spacing = 8
         for view in [message, hint, button] { emptyState.addArrangedSubview(view) }
 
-        for view in [tabBar, container, emptyState] {
+        workspaceTitle.alignment = .center
+        for view in [workspaceTitle, tabBar, container, emptyState] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            // The title sits in the strip between the window top and the tabs.
+            workspaceTitle.centerYAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+            workspaceTitle.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            workspaceTitle.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 80),
+            workspaceTitle.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
             tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -55,6 +63,12 @@ final class TerminalAreaViewController: NSViewController {
     @objc private func refreshTabBar() {
         let workspace = WorkspaceStore.shared.activeWorkspace
         tabBar.update(tabs: workspace?.tabs ?? [], activeID: workspace?.activeTab?.id)
+        if let workspace {
+            let title = NSMutableAttributedString(string: workspace.name, attributes: [.font: Theme.font(12.5, .semibold), .foregroundColor: Theme.text])
+            title.append(NSAttributedString(string: "   \(Format.path(workspace.folder))", attributes: [.font: Theme.mono(11), .foregroundColor: Theme.faint]))
+            workspaceTitle.attributedStringValue = title
+            view.window?.title = "\(workspace.name) — Dork"
+        }
     }
 
     @objc private func refresh() {

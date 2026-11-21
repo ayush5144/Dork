@@ -18,8 +18,8 @@ No Electron, and no web views in the main window.
 
 All three panes are plain split-view panes that draw their own backgrounds. The system sidebar and inspector pane styles are not used: on macOS 26 they add materials and title-bar behavior that painted over Dork's colors and hid controls.
 
-- **Left sidebar:** workspaces. A workspace is a folder plus its tabs. Each row shows a state dot, name, ⌃1–⌃9 shortcut, state · tab count · Claude memory · stale count, and the folder. Click to switch, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents.
-- **Center:** tab bar and the active tab's terminal. Tabs are as wide as the sidebar minus a little and shrink when space runs out. Claude tabs show ✻ and a state dot. Middle-click or × closes a tab. A workspace with no tabs shows an empty state with New Tab.
+- **Left sidebar:** workspaces. A workspace is a folder plus its tabs; several workspaces may share a folder. New workspaces open in the home folder right away, named "Dork", "Dork 2", …; Open Folder as Workspace picks a folder and uses its name. Each row shows a state dot, name, ⌃1–⌃9 shortcut (only when there is more than one workspace), state · tab count · Claude memory · stale count, and the folder. Click to switch, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents.
+- **Center:** the active workspace's name and folder in the title-bar strip, then the tab bar, then the active tab's terminal. Tabs are as wide as the sidebar minus a little and shrink to 150 pt; past that they keep their width and the row scrolls sideways (trackpad or mouse wheel), keeping the active tab in view, with + pinned at the right. Claude tabs show ✻ and a state dot. Middle-click or × closes a tab. A workspace with no tabs shows an empty state with New Tab.
 - **Right panel:** Files, Find, Agents, History. Every section fills the same container and scrolls inside it, so switching sections never changes the panel width.
 - **Command palette (⇧⌘P):** every command, workspace and tab, filtered as you type.
 - **Workspaces persist** in `~/.dork/workspaces.json` (names, folders, each tab's directory). On launch each tab reopens with a fresh shell in its directory.
@@ -32,7 +32,8 @@ Defined once, in `App/MainMenu.swift`.
 |---|---|
 | New tab / New Claude tab | ⌘T / ⌥⌘T |
 | Close tab / Close workspace | ⌘W / ⇧⌘W |
-| New workspace (choose folder) | ⌘N |
+| New workspace (home folder) | ⌘N |
+| Open folder as workspace | ⌘O |
 | Next / previous tab | ⇧⌘] / ⇧⌘[ |
 | Move tab right / left | ⌥⇧⌘] / ⌥⇧⌘[ |
 | Tab 1–8, last tab | ⌘1–⌘8, ⌘9 |

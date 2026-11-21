@@ -1,27 +1,42 @@
 import AppKit
 
 /// The row of tabs above the terminal.
-/// Tabs share the width equally between a minimum and maximum, like a browser.
+///
+/// Tabs are as wide as the workspace sidebar (a little less) and shrink to a minimum when
+/// space runs out. Past that they keep their width and the row scrolls sideways (trackpad,
+/// or the mouse wheel), and the active tab is always scrolled into view.
 @MainActor
 final class TabBarView: NSView {
     var onSelect: ((Tab) -> Void)?
     var onClose: ((Tab) -> Void)?
     var onNewTab: (() -> Void)?
 
-    private var items: [TabItemView] = []
-    private let newTabButton = Theme.iconButton("plus", tooltip: "New Tab (⌘T)", action: #selector(newTabClicked), target: nil)
-    private let divider = FilledView(Theme.border)
-    private static let minWidth: CGFloat = 110
-    /// Tabs are as wide as the workspace sidebar, a little less; they shrink when space runs out.
     var preferredTabWidth: CGFloat = 200 {
         didSet { if oldValue != preferredTabWidth { needsLayout = true } }
     }
+
+    private static let minWidth: CGFloat = 150
+    private static let buttonWidth: CGFloat = 36
+
+    private var items: [TabItemView] = []
+    private var activeID: UUID?
+    private let scroll = HorizontalScrollView()
+    private let strip = FlippedView()
+    private let newTabButton = Theme.iconButton("plus", tooltip: "New Tab (⌘T)", action: #selector(newTabClicked), target: nil)
+    private let divider = FilledView(Theme.border)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
+        scroll.documentView = strip
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.verticalScrollElasticity = .none
         newTabButton.target = self
+        addSubview(scroll)
         addSubview(newTabButton)
         addSubview(divider)
     }
@@ -30,39 +45,76 @@ final class TabBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(tabs: [Tab], activeID: UUID?) {
+        let activeChanged = self.activeID != activeID || items.count != tabs.count
+        self.activeID = activeID
         // Reuse item views so hover state and layout don't flicker.
         while items.count > tabs.count { items.removeLast().removeFromSuperview() }
         while items.count < tabs.count {
             let item = TabItemView()
             item.onSelect = { [weak self, weak item] in if let tab = item?.tab { self?.onSelect?(tab) } }
             item.onClose = { [weak self, weak item] in if let tab = item?.tab { self?.onClose?(tab) } }
-            addSubview(item, positioned: .below, relativeTo: divider)
+            strip.addSubview(item)
             items.append(item)
         }
         for (item, tab) in zip(items, tabs) {
             item.configure(tab: tab, active: tab.id == activeID)
         }
         needsLayout = true
+        if activeChanged {
+            layoutSubtreeIfNeeded()
+            scrollActiveIntoView()
+        }
     }
 
     override func layout() {
         super.layout()
-        let buttonWidth: CGFloat = 34
-        let available = max(0, bounds.width - buttonWidth)
-        let width = items.isEmpty ? 0 : min(preferredTabWidth, max(Self.minWidth, floor(available / CGFloat(items.count))))
-        var x: CGFloat = 0
-        for item in items {
-            item.frame = NSRect(x: x, y: 0, width: width, height: bounds.height - 1)
-            item.isHidden = x + width > available + 1 && x > 0
-            x += width
+        let height = bounds.height - 1
+        let room = max(0, bounds.width - Self.buttonWidth)
+        let count = CGFloat(max(items.count, 1))
+        let width = min(preferredTabWidth, max(Self.minWidth, floor(room / count)))
+        for (index, item) in items.enumerated() {
+            item.frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: height)
         }
-        newTabButton.frame = NSRect(x: min(x, available), y: 0, width: buttonWidth, height: bounds.height - 1)
+        let stripWidth = width * CGFloat(items.count)
+        strip.frame = NSRect(x: 0, y: 0, width: max(stripWidth, 1), height: height)
+        // The + sits right after the last tab, or pinned at the right edge once the row scrolls.
+        let visible = min(stripWidth, room)
+        scroll.frame = NSRect(x: 0, y: 1, width: visible, height: height)
+        newTabButton.frame = NSRect(x: visible, y: 1, width: Self.buttonWidth, height: height)
         divider.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
     }
 
-    override var isFlipped: Bool { false }
+    private func scrollActiveIntoView() {
+        guard let item = items.first(where: { $0.tab?.id == activeID }) else { return }
+        strip.scrollToVisible(item.frame.insetBy(dx: -8, dy: 0))
+    }
 
     @objc private func newTabClicked() { onNewTab?() }
+}
+
+/// Scrolls sideways only; turns a mouse wheel's vertical motion into horizontal scrolling.
+final class HorizontalScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+              let converted = event.cgEvent?.copy() else {
+            super.scrollWheel(with: event)
+            return
+        }
+        converted.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: event.cgEvent?.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) ?? 0)
+        converted.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: 0)
+        converted.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: event.cgEvent?.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) ?? 0)
+        converted.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
+        if let horizontal = NSEvent(cgEvent: converted) {
+            super.scrollWheel(with: horizontal)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
+/// A view with a top-left origin, so content lays out left to right from the top.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// One tab: state icon, title, close button.

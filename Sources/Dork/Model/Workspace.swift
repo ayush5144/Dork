@@ -66,13 +66,11 @@ final class WorkspaceStore {
 
     // MARK: Workspaces
 
+    /// Adds a workspace. Several workspaces may share a folder.
+    /// - Parameter name: defaults to "Dork", "Dork 2", … for the home folder, and the folder's name otherwise.
     @discardableResult
-    func addWorkspace(folder: String, name: String? = nil, openTab: Bool = true) -> Workspace {
-        if let existing = workspaces.first(where: { $0.folder == folder }) {
-            select(existing)
-            return existing
-        }
-        let workspace = Workspace(name: name ?? Self.defaultName(for: folder), folder: folder)
+    func addWorkspace(folder: String = NSHomeDirectory(), name: String? = nil, openTab: Bool = true) -> Workspace {
+        let workspace = Workspace(name: name ?? defaultName(for: folder), folder: folder)
         workspaces.append(workspace)
         activeWorkspaceID = workspace.id
         if openTab { addTab(to: workspace) }
@@ -88,7 +86,7 @@ final class WorkspaceStore {
         if activeWorkspaceID == workspace.id {
             activeWorkspaceID = workspaces.indices.contains(index) ? workspaces[index].id : workspaces.last?.id
         }
-        if workspaces.isEmpty { addWorkspace(folder: NSHomeDirectory()) }
+        if workspaces.isEmpty { addWorkspace() }
         changed()
     }
 
@@ -228,8 +226,16 @@ final class WorkspaceStore {
         if save { scheduleSave() }
     }
 
-    static func defaultName(for folder: String) -> String {
-        folder == NSHomeDirectory() ? "Home" : (folder as NSString).lastPathComponent
+    static let defaultBaseName = "Dork"
+
+    /// "Dork", then "Dork 2", "Dork 3"… for home-folder workspaces; the folder name for others.
+    func defaultName(for folder: String) -> String {
+        let base = folder == NSHomeDirectory() ? Self.defaultBaseName : (folder as NSString).lastPathComponent
+        let taken = Set(workspaces.map(\.name))
+        guard taken.contains(base) else { return base }
+        var number = 2
+        while taken.contains("\(base) \(number)") { number += 1 }
+        return "\(base) \(number)"
     }
 
     // MARK: Saving
@@ -254,7 +260,9 @@ final class WorkspaceStore {
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             for item in saved.workspaces {
                 let folder = FileManager.default.fileExists(atPath: item.folder) ? item.folder : NSHomeDirectory()
-                let workspace = Workspace(id: item.id, name: item.name, folder: folder)
+                // Earlier versions named the home workspace "Home".
+                let name = item.name == "Home" && folder == NSHomeDirectory() ? Self.defaultBaseName : item.name
+                let workspace = Workspace(id: item.id, name: name, folder: folder)
                 workspaces.append(workspace)
                 for directory in item.tabDirectories {
                     let cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
@@ -269,7 +277,7 @@ final class WorkspaceStore {
             }
             activeWorkspaceID = saved.activeWorkspaceID
         }
-        if workspaces.isEmpty { addWorkspace(folder: NSHomeDirectory()) }
+        if workspaces.isEmpty { addWorkspace() }
         changed(save: false)
     }
 

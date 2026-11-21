@@ -74,7 +74,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     @objc private func reload() {
         let workspaces = WorkspaceStore.shared.workspaces
         if table.numberOfRows == workspaces.count {
-            // Update rows in place: no flicker, scroll position kept.
+            // Update rows in place: no flicker, scroll position kept. (Row count unchanged, so the
+            // ⌃ hints' visibility is unchanged too.)
             for (row, workspace) in workspaces.enumerated() {
                 (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.configure(workspace, index: row, active: isActive(workspace))
             }
@@ -114,7 +115,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard clickedWorkspace != nil else {
-            menu.addItem(withTitle: "New Workspace…", action: #selector(MainSplitViewController.newWorkspace(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "New Workspace", action: #selector(MainSplitViewController.newWorkspace(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Open Folder as Workspace…", action: #selector(MainSplitViewController.openFolderAsWorkspace(_:)), keyEquivalent: "")
             return
         }
         menu.addItem(withTitle: "New Tab Here", action: #selector(newTabClicked), keyEquivalent: "").target = self
@@ -194,7 +196,8 @@ final class WorkspaceRowView: NSTableCellView {
         let state = workspace.agentState
         dot.color = Theme.color(for: state)
         name.stringValue = workspace.name
-        shortcut.stringValue = index < 9 ? "⌃\(index + 1)" : ""
+        // The ⌃1–⌃9 hint only matters when there is more than one workspace to switch between.
+        shortcut.stringValue = index < 9 && WorkspaceStore.shared.workspaces.count > 1 ? "⌃\(index + 1)" : ""
 
         var parts: [String] = []
         if state != .shell { parts.append(state.label) }

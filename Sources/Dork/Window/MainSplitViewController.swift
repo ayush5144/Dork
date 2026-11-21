@@ -71,7 +71,11 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
 
     // MARK: Workspaces
 
-    @objc func newWorkspace(_ sender: Any?) {
+    /// A new workspace in the home folder, right away.
+    @objc func newWorkspace(_ sender: Any?) { WorkspaceStore.shared.addWorkspace() }
+
+    /// A new workspace in a folder the user picks.
+    @objc func openFolderAsWorkspace(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -183,7 +187,8 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("New Tab", "⌘T") { [weak self] in self?.newTab(nil) },
             .init("New Claude Tab", "⌥⌘T") { [weak self] in self?.newClaudeTab(nil) },
             .init("Close Tab", "⌘W") { [weak self] in self?.closeTab(nil) },
-            .init("New Workspace…", "⌘N") { [weak self] in self?.newWorkspace(nil) },
+            .init("New Workspace", "⌘N") { [weak self] in self?.newWorkspace(nil) },
+            .init("Open Folder as Workspace…", "⌘O") { [weak self] in self?.openFolderAsWorkspace(nil) },
             .init("Rename Workspace…", "") { [weak self] in self?.renameWorkspace(nil) },
             .init("Close Workspace", "⇧⌘W") { [weak self] in self?.closeWorkspace(nil) },
             .init("Show Files", "⇧⌘E") { [weak self] in self?.showFiles(nil) },
