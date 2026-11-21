@@ -1,11 +1,12 @@
 import AppKit
 import CoreServices
 
-/// Folder tree of the active workspace, live through FSEvents, with a name search on top.
+/// Folder browser for the active workspace, live through FSEvents, with a name search on top.
 ///
-/// The search covers the workspace folder, or one folder chosen with the magnifying glass
-/// on the selected folder's row. While searching, the tree is replaced by the matches;
-/// clearing the search brings the tree back.
+/// The panel is always "in" one folder, like stepping into a worktree. Double-click a folder
+/// (or ⌘↓ / Return) to go into it; the path bar (`~ › dev › dork`) and ← go back up (or ⌘↑).
+/// The search always covers the folder you are in: only its own contents, or with Deep on,
+/// every subfolder too. The disclosure arrow still expands a folder in place without moving.
 @MainActor
 final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSSearchFieldDelegate, PanelFocusable {
     final class Node {
@@ -26,22 +27,25 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
 
     private static let hidden: Set<String> = [".git", ".DS_Store", ".build", "node_modules", ".swiftpm", "DerivedData"]
 
-    private let searchField = PanelStyle.searchField(placeholder: "Search files")
-    private let scopeLabel = Theme.label("", size: 11.5, color: Theme.muted, mono: true)
-    private let clearScopeButton = Theme.iconButton("xmark.circle.fill", tooltip: "Search the whole workspace", action: #selector(clearScope), target: nil)
+    private let searchField = PanelStyle.searchField(placeholder: "Search")
     private let deepToggle = NSButton(title: "Deep", target: nil, action: nil)
-    private let outline = NSOutlineView()
-    private var root: Node?
+    private let pathBar = PathBar()
+    private let statusLabel = Theme.label("", size: 11, color: Theme.faint, mono: true)
+    private let outline = FilesOutlineView()
+    private var statusHeight: NSLayoutConstraint?
     private var watcher: FolderWatcher?
+    /// The workspace the panel is showing. Switching workspaces always returns to its folder.
+    private var shownWorkspaceID: UUID?
 
-    /// Folder the search covers; nil means the workspace folder.
-    private var scope: URL?
+    /// The folder the panel is in. Never above the workspace folder.
+    private var root: Node?
     private var query = ""
     /// Matches, and in deep search the section headings between them.
     private var results: [AnyObject] = []
     private var searchStatus = ""
     private var isSearching: Bool { !query.isEmpty }
     private var search: FileNameSearch?
+    private var pendingSearch: DispatchWorkItem?
 
     override func loadView() {
         let rootView = NSView()
@@ -49,19 +53,19 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         searchField.target = self
         searchField.action = #selector(searchChanged)
         searchField.sendsSearchStringImmediately = true
-        clearScopeButton.target = self
+
         deepToggle.setButtonType(.pushOnPushOff)
         deepToggle.isBordered = false
         deepToggle.wantsLayer = true
         deepToggle.layer?.cornerRadius = 5
         deepToggle.layer?.borderWidth = 1
-        deepToggle.font = Theme.font(11, .semibold)
         deepToggle.state = Settings.deepFileSearch ? .on : .off
         deepToggle.target = self
         deepToggle.action = #selector(deepToggled)
-        deepToggle.toolTip = "Deep search: also look inside every subfolder"
         deepToggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         styleDeepToggle()
+
+        pathBar.onNavigate = { [weak self] url in self?.go(to: url, keepSearch: true) }
 
         PanelStyle.style(outline)
         outline.outlineTableColumn = outline.tableColumns.first
@@ -72,15 +76,19 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         outline.target = self
         outline.doubleAction = #selector(openClicked)
         outline.autosaveExpandedItems = false
+        outline.onEnter = { [weak self] in self?.enterSelected() }
+        outline.onUp = { [weak self] in self?.goUp() }
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
 
         let scroll = PanelStyle.scrollView(for: outline)
-        for view in [searchField, deepToggle, scopeLabel, clearScopeButton, scroll] as [NSView] {
+        for view in [searchField, deepToggle, pathBar, statusLabel, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(view)
         }
+        let statusHeight = statusLabel.heightAnchor.constraint(equalToConstant: 0)
+        self.statusHeight = statusHeight
         NSLayoutConstraint.activate([
             searchField.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 10),
             searchField.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 10),
@@ -89,14 +97,15 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             deepToggle.widthAnchor.constraint(equalToConstant: 46),
             deepToggle.heightAnchor.constraint(equalToConstant: 22),
             searchField.trailingAnchor.constraint(equalTo: deepToggle.leadingAnchor, constant: -6),
-            scopeLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
-            scopeLabel.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 12),
-            clearScopeButton.centerYAnchor.constraint(equalTo: scopeLabel.centerYAnchor),
-            clearScopeButton.leadingAnchor.constraint(equalTo: scopeLabel.trailingAnchor, constant: 4),
-            clearScopeButton.trailingAnchor.constraint(lessThanOrEqualTo: rootView.trailingAnchor, constant: -10),
-            clearScopeButton.widthAnchor.constraint(equalToConstant: 16),
-            clearScopeButton.heightAnchor.constraint(equalToConstant: 16),
-            scroll.topAnchor.constraint(equalTo: scopeLabel.bottomAnchor, constant: 6),
+            pathBar.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+            pathBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 6),
+            pathBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -8),
+            pathBar.heightAnchor.constraint(equalToConstant: 24),
+            statusLabel.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: rootView.trailingAnchor, constant: -12),
+            statusHeight,
+            scroll.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 4),
             scroll.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -4),
             scroll.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
@@ -114,6 +123,7 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         super.viewDidDisappear()
         // Not visible: stop watching the disk.
         watcher = nil
+        shownWorkspaceID = nil
     }
 
     func focusPrimaryControl() {}
@@ -130,24 +140,55 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     }
 
     private var workspaceFolder: URL? {
-        WorkspaceStore.shared.activeWorkspace.map { URL(fileURLWithPath: $0.folder) }
+        WorkspaceStore.shared.activeWorkspace.map { URL(fileURLWithPath: $0.folder).standardizedFileURL }
     }
 
+    /// Switching workspaces (or the panel reappearing) moves the panel to that workspace's folder,
+    /// even when two workspaces share a folder. Other store changes (titles, tabs) leave it alone.
     @objc private func workspaceChanged() {
-        guard view.window != nil, let folder = workspaceFolder else { return }
-        if root?.url == folder, watcher != nil { return }
-        root = Node(url: folder, isDirectory: true)
-        scope = nil
+        guard view.window != nil, let workspace = WorkspaceStore.shared.activeWorkspace, let folder = workspaceFolder else { return }
+        guard workspace.id != shownWorkspaceID || watcher == nil else { return }
+        shownWorkspaceID = workspace.id
         watcher = FolderWatcher(path: folder.path) { [weak self] paths in self?.filesChanged(paths) }
-        if isSearching { runSearch() } else { outline.reloadData() }
-        updateScope()
+        go(to: folder, keepSearch: false)
+    }
+
+    // MARK: Navigation
+
+    /// Moves the panel into `folder`. The search follows: it now covers this folder.
+    private func go(to folder: URL, keepSearch: Bool) {
+        guard let base = workspaceFolder else { return }
+        let target = folder.standardizedFileURL
+        // Never above the workspace folder.
+        let inside = target.path == base.path || target.path.hasPrefix(base.path == "/" ? "/" : base.path + "/")
+        root = Node(url: inside ? target : base, isDirectory: true)
+        if !keepSearch, isSearching {
+            searchField.stringValue = ""
+            query = ""
+        }
+        pathBar.show(base: base, current: root!.url)
+        searchField.placeholderString = "Search in \(displayName(root!.url))"
+        if isSearching { runSearch() } else { results = []; searchStatus = ""; outline.reloadData(); updateStatus() }
+        outline.scrollRowToVisible(0)
+    }
+
+    private func goUp() {
+        guard let current = root?.url, let base = workspaceFolder, current.path != base.path else { return }
+        go(to: current.deletingLastPathComponent(), keepSearch: true)
+    }
+
+    private func enterSelected() {
+        guard let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
+        if node.isDirectory { go(to: node.url, keepSearch: false) } else { NSWorkspace.shared.open(node.url) }
+    }
+
+    private func displayName(_ url: URL) -> String {
+        url.path == NSHomeDirectory() ? "~" : url.lastPathComponent
     }
 
     // MARK: Search
 
     func controlTextDidChange(_ obj: Notification) { searchChanged() }
-
-    private var pendingSearch: DispatchWorkItem?
 
     /// Waits for a short pause in typing before searching, so each keystroke doesn't start a scan.
     @objc private func searchChanged() {
@@ -170,7 +211,7 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             .font: Theme.font(11, .semibold),
             .foregroundColor: on ? Theme.accent : Theme.muted,
         ])
-        deepToggle.toolTip = on ? "Deep search is on: searching every subfolder too" : "Deep search is off: searching only this folder"
+        deepToggle.toolTip = on ? "Deep search is on: this folder and every subfolder" : "Deep search is off: only this folder"
     }
 
     @objc private func deepToggled() {
@@ -183,10 +224,10 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         search?.cancel()
         search = nil
         results = []
-        guard isSearching, let folder = scope ?? workspaceFolder else {
+        guard isSearching, let folder = root?.url else {
             searchStatus = ""
             outline.reloadData()
-            updateScope()
+            updateStatus()
             return
         }
         if Settings.deepFileSearch {
@@ -197,21 +238,21 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             let matches = children(of: Node(url: folder, isDirectory: true))
                 .filter { $0.url.lastPathComponent.lowercased().contains(needle) }
             results = matches
-            searchStatus = matches.isEmpty ? "No matches in this folder" : "\(matches.count) match\(matches.count == 1 ? "" : "es")"
+            searchStatus = matches.isEmpty ? "No matches in this folder" : "\(matches.count) match\(matches.count == 1 ? "" : "es") in this folder"
             outline.reloadData()
-            updateScope()
+            updateStatus()
         }
     }
 
     /// Searches the folder and everything inside it. Matches directly in the folder come first.
     private func runDeepSearch(in folder: URL) {
         searchStatus = "Searching…"
-        // Show the (empty) results list right away so the tree and the data never disagree.
+        // Show the (empty) results list right away so the list and the data never disagree.
         outline.reloadData()
-        updateScope()
+        updateStatus()
         // Name search also skips macOS's own Library and Trash folders (millions of system files).
         let search = FileNameSearch(query: query, in: folder, skipping: Self.hidden.union(["Library", ".Trash"])) { [weak self] matches, truncated in
-            guard let self else { return }
+            guard let self, self.root?.url == folder else { return }
             // "In this folder" always comes from reading the folder itself: the deep scan stops after a
             // few thousand candidates and lists files in no fixed order, so it can miss top-level items.
             let needle = self.query.lowercased()
@@ -220,44 +261,25 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             let deeper = matches
                 .filter { $0.url.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL }
                 .map { Node(url: $0.url, isDirectory: $0.isDirectory) }
-            let nodes = direct + deeper
             var items: [AnyObject] = []
             if !direct.isEmpty { items.append(SectionHeader("In this folder")); items += direct }
             if !deeper.isEmpty { items.append(SectionHeader("In subfolders")); items += deeper }
             self.results = items
-            self.searchStatus = nodes.isEmpty
+            self.searchStatus = direct.isEmpty && deeper.isEmpty
                 ? "No matches"
                 : "\(direct.count) here · \(deeper.count)\(truncated ? "+" : "") in subfolders"
             self.outline.reloadData()
-            self.updateScope()
+            self.updateStatus()
         }
         self.search = search
         search.start()
     }
 
-    /// Search only inside this folder.
-    private func setScope(_ folder: URL) {
-        scope = folder
-        updateScope()
-        if isSearching { runSearch() }
-        focusSearch()
-    }
-
-    @objc private func clearScope() {
-        scope = nil
-        updateScope()
-        if isSearching { runSearch() }
-    }
-
-    private func updateScope() {
-        let folder = scope ?? workspaceFolder
-        let name = folder.map { $0.path == NSHomeDirectory() ? "~" : $0.lastPathComponent } ?? ""
-        searchField.placeholderString = scope == nil ? "Search files in \(name)" : "Search in \(name)"
-        var text = folder.map { Format.path($0.path) } ?? ""
-        if isSearching, !searchStatus.isEmpty { text += " · \(searchStatus)" }
-        scopeLabel.stringValue = text
-        scopeLabel.textColor = scope == nil ? Theme.muted : Theme.accent
-        clearScopeButton.isHidden = scope == nil
+    /// The status line only takes space while searching.
+    private func updateStatus() {
+        let show = isSearching && !searchStatus.isEmpty
+        statusLabel.stringValue = show ? searchStatus : ""
+        statusHeight?.constant = show ? 18 : 0
     }
 
     // MARK: Tree
@@ -278,6 +300,11 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     /// Reloads only the folders that changed and are already loaded.
     private func filesChanged(_ paths: [String]) {
         guard let root, !isSearching else { return }
+        // The folder the panel is in was deleted: go back to the workspace folder.
+        if !FileManager.default.fileExists(atPath: root.url.path), let base = workspaceFolder {
+            go(to: base, keepSearch: false)
+            return
+        }
         let changedFolders = Set(paths.map { ($0 as NSString).deletingLastPathComponent }).union(paths)
         var stack = [root]
         var toReload: [Node] = []
@@ -324,26 +351,14 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         guard let node = item as? Node else { return nil }
         let id = NSUserInterfaceItemIdentifier("FileCell")
         let cell = outlineView.makeView(withIdentifier: id, owner: self) as? FileCellView ?? FileCellView(identifier: id)
-        // In search results, show where each match is (relative to the searched folder).
+        // In search results, show where each match is, relative to the folder the panel is in.
         var location = ""
-        if isSearching, outlineView.parent(forItem: node) == nil, let base = scope ?? workspaceFolder {
+        if isSearching, outlineView.parent(forItem: node) == nil, let base = root?.url {
             let parent = node.url.deletingLastPathComponent().path
             location = parent == base.path ? "" : String(parent.dropFirst(base.path.count + 1))
         }
         cell.configure(node: node, location: location)
-        cell.onSearch = { [weak self, weak node] in if let node { self?.setScope(node.url) } }
-        cell.showsSearch = node.isDirectory && outlineView.row(forItem: node) == outlineView.selectedRow && outlineView.selectedRow >= 0
         return cell
-    }
-
-    /// The magnifying glass appears on the selected folder only.
-    func outlineViewSelectionDidChange(_ notification: Notification) {
-        let selected = outline.selectedRow
-        outline.enumerateAvailableRowViews { rowView, row in
-            guard let cell = rowView.view(atColumn: 0) as? FileCellView,
-                  let node = self.outline.item(atRow: row) as? Node else { return }
-            cell.showsSearch = row == selected && node.isDirectory
-        }
     }
 
     // MARK: Actions
@@ -353,10 +368,11 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         return outline.item(atRow: row) as? Node
     }
 
+    /// Double-click: go into a folder, open a file.
     @objc private func openClicked() {
         guard let node = targetNode else { return }
         if node.isDirectory {
-            outline.isItemExpanded(node) ? outline.collapseItem(node) : outline.expandItem(node)
+            go(to: node.url, keepSearch: false)
         } else {
             NSWorkspace.shared.open(node.url)
         }
@@ -365,20 +381,12 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let node = targetNode else { return }
-        menu.addItem(withTitle: "Open", action: #selector(openClicked), keyEquivalent: "").target = self
-        if node.isDirectory {
-            menu.addItem(withTitle: "Search in This Folder", action: #selector(searchInFolder), keyEquivalent: "").target = self
-        }
+        menu.addItem(withTitle: node.isDirectory ? "Go Into Folder" : "Open", action: #selector(openClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Insert Path in Terminal", action: #selector(insertPath), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open New Tab Here", action: #selector(newTabHere), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Copy Path", action: #selector(copyPath), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Reveal in Finder", action: #selector(reveal), keyEquivalent: "").target = self
-    }
-
-    @objc private func searchInFolder() {
-        guard let node = targetNode, node.isDirectory else { return }
-        setScope(node.url)
     }
 
     @objc private func insertPath() {
@@ -404,16 +412,108 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     }
 }
 
-/// One row: icon, name, where it is (in search results), and a search button on the selected folder.
+/// Return or ⌘↓ goes into the selected folder; ⌘↑ goes up. Same keys as Finder.
+@MainActor
+final class FilesOutlineView: NSOutlineView {
+    var onEnter: (() -> Void)?
+    var onUp: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let command = event.modifierFlags.contains(.command)
+        switch event.keyCode {
+        case 36, 76: onEnter?()                       // Return, Enter
+        case 125 where command: onEnter?()            // ⌘↓
+        case 126 where command: onUp?()               // ⌘↑
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+/// "‹  ~ › dev › dork": back button and clickable path from the workspace folder to the current one.
+/// When space is tight, the middle folders drop out first.
+@MainActor
+final class PathBar: NSView {
+    var onNavigate: ((URL) -> Void)?
+
+    private let back = Theme.iconButton("chevron.left", tooltip: "Up one folder (⌘↑)", action: #selector(backClicked), target: nil)
+    private let stack = NSStackView()
+    private var current: URL?
+    private var base: URL?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        back.target = self
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.detachesHiddenViews = true
+        for view in [back, stack] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            back.leadingAnchor.constraint(equalTo: leadingAnchor),
+            back.centerYAnchor.constraint(equalTo: centerYAnchor),
+            back.widthAnchor.constraint(equalToConstant: 20),
+            back.heightAnchor.constraint(equalToConstant: 20),
+            stack.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(base: URL, current: URL) {
+        self.base = base
+        self.current = current
+        back.isEnabled = current.path != base.path
+        back.alphaValue = back.isEnabled ? 1 : 0.35
+        for view in stack.arrangedSubviews { stack.removeView(view) }
+
+        var folders = [base]
+        let relative = current.path.dropFirst(base.path.count).split(separator: "/")
+        var url = base
+        for part in relative {
+            url = url.appendingPathComponent(String(part))
+            folders.append(url)
+        }
+        for (index, folder) in folders.enumerated() {
+            if index > 0 {
+                let separator = Theme.label("›", size: 12, color: Theme.faint)
+                stack.addArrangedSubview(separator)
+                stack.setVisibilityPriority(index == folders.count - 1 ? .mustHold : .init(rawValue: 100 + Float(index)), for: separator)
+            }
+            let isCurrent = index == folders.count - 1
+            let name = folder.path == NSHomeDirectory() ? "~" : folder.lastPathComponent
+            let button = ClosureButton(title: name) { [weak self] in self?.onNavigate?(folder) }
+            button.isBordered = false
+            button.attributedTitle = NSAttributedString(string: name, attributes: [
+                .font: Theme.mono(11.5, isCurrent ? .semibold : .regular),
+                .foregroundColor: isCurrent ? Theme.text : Theme.muted,
+            ])
+            button.toolTip = Format.path(folder.path)
+            button.lineBreakMode = .byTruncatingMiddle
+            button.setContentCompressionResistancePriority(isCurrent ? .defaultHigh : .defaultLow, for: .horizontal)
+            stack.addArrangedSubview(button)
+            // Keep the workspace folder and the current folder; drop the middle ones first.
+            let priority: NSStackView.VisibilityPriority = index == 0 || isCurrent ? .mustHold : .init(rawValue: 100 + Float(index))
+            stack.setVisibilityPriority(priority, for: button)
+        }
+    }
+
+    @objc private func backClicked() {
+        guard let current, let base, current.path != base.path else { return }
+        onNavigate?(current.deletingLastPathComponent())
+    }
+}
+
+/// One row: icon, name, and in search results where the match is.
 @MainActor
 final class FileCellView: NSTableCellView {
-    var onSearch: (() -> Void)?
-    var showsSearch = false { didSet { searchButton.isHidden = !showsSearch } }
-
     private let icon = NSImageView()
     private let name = Theme.label("", size: 12.5)
     private let location = Theme.label("", size: 11, color: Theme.faint, mono: true)
-    private let searchButton = Theme.iconButton("magnifyingglass", tooltip: "Search in this folder", action: #selector(searchClicked), target: nil)
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -421,12 +521,9 @@ final class FileCellView: NSTableCellView {
         icon.symbolConfiguration = .init(pointSize: 11, weight: .regular)
         imageView = icon
         textField = name
-        searchButton.target = self
-        searchButton.isHidden = true
-        searchButton.contentTintColor = Theme.text
         location.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
         name.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        for view in [icon, name, location, searchButton] as [NSView] {
+        for view in [icon, name, location] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -438,11 +535,7 @@ final class FileCellView: NSTableCellView {
             name.centerYAnchor.constraint(equalTo: centerYAnchor),
             location.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 6),
             location.centerYAnchor.constraint(equalTo: centerYAnchor),
-            location.trailingAnchor.constraint(lessThanOrEqualTo: searchButton.leadingAnchor, constant: -4),
-            searchButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            searchButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            searchButton.widthAnchor.constraint(equalToConstant: 20),
-            searchButton.heightAnchor.constraint(equalToConstant: 20),
+            location.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
         ])
     }
 
@@ -458,8 +551,6 @@ final class FileCellView: NSTableCellView {
         icon.contentTintColor = node.isDirectory ? Theme.accent : Theme.muted
         toolTip = Format.path(node.url.path)
     }
-
-    @objc private func searchClicked() { onSearch?() }
 }
 
 /// Finds files and folders whose name contains the query, under one folder, in the background.

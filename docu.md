@@ -60,3 +60,9 @@
 - All panel lists locked against horizontal scrolling
 - architecture.md: Layout (sidebar, center, Files) updated
 
+## 2026-11-21 — Files panel navigates like a worktree
+
+- FilesPanelViewController: double-click / Return / ⌘↓ goes into a folder, path bar and ⌘↑ go back; search follows the current folder; magnifying-glass scope removed
+- Switching workspaces resets the panel to that workspace's folder (by workspace, not folder)
+- architecture.md: Files section rewritten
+
