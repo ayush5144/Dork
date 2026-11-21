@@ -10,7 +10,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     private let frost = NSVisualEffectView()
     /// Soft fade above the meter while there are more workspaces below.
     private let fade = FadeView(color: Theme.panel, direction: .up)
-    private static let meterHeight: CGFloat = 64
+    private static let meterHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
     private var isUpdatingSelection = false
     private static let dragType = NSPasteboard.PasteboardType("dev.dork.workspace-row")
 
@@ -61,7 +61,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         frost.addSubview(meter)
         meter.pin(to: frost)
 
-        meter.onClick = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
+        meter.onClickSystem = { NSApp.sendAction(#selector(MainSplitViewController.showAllApps(_:)), to: nil, from: nil) }
+        meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
         for view in [scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -380,71 +381,126 @@ final class WorkspaceRowView: NSTableCellView {
     @objc private func closeClicked() { onClose?() }
 }
 
-/// "Claude sessions: 2.8 GB / 16 GB" with stale memory shown separately. Click opens Agents.
+/// Two stat bars at the bottom of the sidebar:
+///
+///     Mac memory        10.7 / 16.0 GB      ← colored by macOS memory pressure; click: All apps
+///     ▓▓▓▓▓▓▓▓▓▓░░░░░
+///     Swap 5.2 GB · pressure normal
+///     Claude sessions    1.9 GB             ← stale part in amber; click: Claude sessions
+///     ▓▓░░░░░░░░░░░░░
+///     5 running · 1.0 GB stale
 @MainActor
 final class MemoryMeterView: NSView {
-    var onClick: (() -> Void)?
+    var onClickSystem: (() -> Void)?
+    var onClickClaude: (() -> Void)?
 
-    private let title = Theme.label("Claude sessions", size: 12, color: Theme.muted)
-    private let total = Theme.label("", size: 12, weight: .semibold)
-    private let detail = Theme.label("", size: 11, color: Theme.faint)
+    private let systemTitle = Theme.label("Mac memory", size: 12, color: Theme.muted)
+    private let systemValue = Theme.label("", size: 12, weight: .semibold)
+    private let systemDetail = Theme.label("", size: 11, color: Theme.faint)
+    private let claudeTitle = Theme.label("Claude sessions", size: 12, color: Theme.muted)
+    private let claudeValue = Theme.label("", size: 12, weight: .semibold)
+    private let claudeDetail = Theme.label("", size: 11, color: Theme.faint)
+    private var systemFraction: CGFloat = 0
+    private var systemColor = Theme.accent
     private var activeFraction: CGFloat = 0
     private var staleFraction: CGFloat = 0
+    private var claudeColor = Theme.accent
+
+    /// Height of each half; the system half is on top.
+    static let rowHeight: CGFloat = 56
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for view in [title, total, detail] {
+        for view in [systemTitle, systemValue, systemDetail, claudeTitle, claudeValue, claudeDetail] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        total.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for value in [systemValue, claudeValue] { value.setContentCompressionResistancePriority(.required, for: .horizontal) }
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            total.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            total.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: total.leadingAnchor, constant: -8),
-            detail.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            detail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            systemTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            systemTitle.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            systemValue.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            systemValue.centerYAnchor.constraint(equalTo: systemTitle.centerYAnchor),
+            systemTitle.trailingAnchor.constraint(lessThanOrEqualTo: systemValue.leadingAnchor, constant: -8),
+            systemDetail.leadingAnchor.constraint(equalTo: systemTitle.leadingAnchor),
+            systemDetail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            systemDetail.topAnchor.constraint(equalTo: systemTitle.bottomAnchor, constant: 13),
+            claudeTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            claudeTitle.topAnchor.constraint(equalTo: topAnchor, constant: Self.rowHeight + 6),
+            claudeValue.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            claudeValue.centerYAnchor.constraint(equalTo: claudeTitle.centerYAnchor),
+            claudeTitle.trailingAnchor.constraint(lessThanOrEqualTo: claudeValue.leadingAnchor, constant: -8),
+            claudeDetail.leadingAnchor.constraint(equalTo: claudeTitle.leadingAnchor),
+            claudeDetail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            claudeDetail.topAnchor.constraint(equalTo: claudeTitle.bottomAnchor, constant: 13),
         ])
-        toolTip = "Open Agents (⌘⇧A)"
+        toolTip = "Click Mac memory for every app's memory, Claude sessions for your sessions"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override var isFlipped: Bool { true }
+
     func update() {
         let monitor = AgentMonitor.shared
         let ram = Double(ProcessInfo.processInfo.physicalMemory)
+
+        if let system = monitor.systemMemory {
+            systemFraction = CGFloat(Double(system.used) / Double(max(system.total, 1)))
+            systemValue.stringValue = "\(Format.memory(system.used)) / \(Format.memory(system.total))"
+            let pressure: String
+            switch system.pressure {
+            case .normal: pressure = "pressure normal"; systemColor = Theme.accent
+            case .warning: pressure = "pressure high"; systemColor = Theme.working
+            case .critical: pressure = "pressure critical"; systemColor = Theme.needsYou
+            }
+            systemDetail.stringValue = (system.swapUsed > 0 ? "Swap \(Format.memory(system.swapUsed)) · " : "") + pressure
+            systemDetail.textColor = system.pressure == .normal ? Theme.faint : systemColor
+        }
+
         let all = monitor.totalMemory
         let stale = monitor.staleSessions.reduce(0) { $0 + $1.memory }
         activeFraction = CGFloat(Double(all - stale) / ram)
         staleFraction = CGFloat(Double(stale) / ram)
-        total.stringValue = "\(Format.memory(all)) / \(Format.memory(UInt64(ram)))"
+        claudeValue.stringValue = Format.memory(all)
         let count = monitor.sessions.count
-        detail.stringValue = count == 0 ? "None running" : "\(count) running" + (stale > 0 ? " · \(Format.memory(stale)) stale" : "")
-        detail.textColor = stale > 0 ? Theme.working : Theme.faint
+        claudeDetail.stringValue = count == 0 ? "None running" : "\(count) running" + (stale > 0 ? " · \(Format.memory(stale)) stale" : "")
+        claudeDetail.textColor = stale > 0 ? Theme.working : Theme.faint
+        claudeColor = Theme.accent
         if monitor.isOverMemoryLimit {
-            detail.stringValue = "Over your \(Settings.memoryLimitGB) GB limit · \(count) running"
-            detail.textColor = Theme.needsYou
+            claudeDetail.stringValue = "Over your \(Settings.memoryLimitGB) GB limit · \(count) running"
+            claudeDetail.textColor = Theme.needsYou
+            claudeColor = Theme.needsYou
         }
-        total.textColor = monitor.isOverMemoryLimit ? Theme.needsYou : Theme.text
+        claudeValue.textColor = monitor.isOverMemoryLimit ? Theme.needsYou : Theme.text
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bar = NSRect(x: 16, y: 24, width: bounds.width - 32, height: 5)
-        NSColor(white: 1, alpha: 0.07).setFill()
-        NSBezierPath(roundedRect: bar, xRadius: 2.5, yRadius: 2.5).fill()
-        let activeWidth = bar.width * min(1, activeFraction)
-        let staleWidth = min(bar.width - activeWidth, bar.width * staleFraction)
-        Theme.accent.setFill()
-        NSRect(x: bar.minX, y: bar.minY, width: activeWidth, height: bar.height).fill()
+        func track(_ y: CGFloat) -> NSRect { NSRect(x: 16, y: y, width: bounds.width - 32, height: 5) }
+        func drawTrack(_ rect: NSRect) {
+            NSColor(white: 1, alpha: 0.07).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5).fill()
+        }
+        let systemBar = track(32)
+        drawTrack(systemBar)
+        systemColor.setFill()
+        NSRect(x: systemBar.minX, y: systemBar.minY, width: systemBar.width * min(1, systemFraction), height: systemBar.height).fill()
+
+        let claudeBar = track(Self.rowHeight + 28)
+        drawTrack(claudeBar)
+        let activeWidth = claudeBar.width * min(1, activeFraction)
+        claudeColor.setFill()
+        NSRect(x: claudeBar.minX, y: claudeBar.minY, width: activeWidth, height: claudeBar.height).fill()
         Theme.working.setFill()
-        NSRect(x: bar.minX + activeWidth, y: bar.minY, width: staleWidth, height: bar.height).fill()
+        NSRect(x: claudeBar.minX + activeWidth, y: claudeBar.minY, width: min(claudeBar.width - activeWidth, claudeBar.width * staleFraction), height: claudeBar.height).fill()
     }
 
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        point.y < Self.rowHeight ? onClickSystem?() : onClickClaude?()
+    }
+
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }

@@ -5,7 +5,11 @@ import AppKit
 final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     enum Sort: Int { case memory, age, state }
 
+    /// Claude sessions, or every app on the Mac by memory.
+    enum Mode: Int { case claude, apps }
+
     private enum Row {
+        case app(SystemMemory.AppUsage)
         case session(AgentSession)
         case closed(ClosedSession)
         case header(String)
@@ -18,6 +22,10 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     private let table = NSTableView()
     private var rows: [Row] = []
     private var sort: Sort = .memory
+    private(set) var mode: Mode = .claude
+    private let modeControl = NSSegmentedControl(labels: ["Claude sessions", "All apps"], trackingMode: .selectOne, target: nil, action: nil)
+    private let note = Theme.label("", size: 10.5, color: Theme.faint)
+    private var buttonsHeight: NSLayoutConstraint?
 
     override func loadView() {
         let root = NSView()
@@ -30,6 +38,15 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         sortControl.target = self
         sortControl.action = #selector(sortChanged)
 
+        modeControl.controlSize = .small
+        modeControl.segmentDistribution = .fillEqually
+        modeControl.selectedSegment = 0
+        modeControl.target = self
+        modeControl.action = #selector(modeChanged)
+        note.maximumNumberOfLines = 2
+        note.lineBreakMode = .byWordWrapping
+        note.isHidden = true
+
         PanelStyle.style(table)
         table.usesAutomaticRowHeights = false
         table.dataSource = self
@@ -37,17 +54,23 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         table.selectionHighlightStyle = .none
 
         let scroll = PanelStyle.scrollView(for: table)
-        for view in [total, subtitle, closeStaleButton, sortControl, scroll] as [NSView] {
+        for view in [modeControl, total, subtitle, note, closeStaleButton, sortControl, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            total.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            modeControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            modeControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            modeControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            total.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 12),
             total.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             total.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -14),
             subtitle.topAnchor.constraint(equalTo: total.bottomAnchor, constant: 2),
             subtitle.leadingAnchor.constraint(equalTo: total.leadingAnchor),
             subtitle.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -14),
+            note.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 4),
+            note.leadingAnchor.constraint(equalTo: total.leadingAnchor),
+            note.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
             closeStaleButton.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 10),
             closeStaleButton.leadingAnchor.constraint(equalTo: total.leadingAnchor),
             sortControl.centerYAnchor.constraint(equalTo: closeStaleButton.centerYAnchor),
@@ -66,9 +89,26 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
 
     override func viewWillAppear() {
         super.viewWillAppear()
+        AgentMonitor.shared.wantsAppBreakdown = mode == .apps
         AgentMonitor.shared.refresh()
         reload()
     }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        // The per-app scan only runs while this list is on screen.
+        AgentMonitor.shared.wantsAppBreakdown = false
+    }
+
+    func setMode(_ newMode: Mode) {
+        mode = newMode
+        modeControl.selectedSegment = newMode.rawValue
+        AgentMonitor.shared.wantsAppBreakdown = newMode == .apps && view.window != nil
+        if newMode == .apps { AgentMonitor.shared.refresh() }
+        reload()
+    }
+
+    @objc private func modeChanged() { setMode(Mode(rawValue: modeControl.selectedSegment) ?? .claude) }
 
     @objc private func sortChanged() {
         sort = Sort(rawValue: sortControl.selectedSegment) ?? .memory
@@ -78,6 +118,14 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     @objc private func reload() {
         guard isViewLoaded else { return }
         let monitor = AgentMonitor.shared
+        let showingApps = mode == .apps
+        closeStaleButton.isHidden = showingApps
+        sortControl.isHidden = showingApps
+        note.isHidden = !showingApps
+        if showingApps {
+            reloadApps()
+            return
+        }
         let sessions = monitor.sessions.sorted { lhs, rhs in
             switch sort {
             case .memory: lhs.memory > rhs.memory
@@ -105,6 +153,21 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         table.reloadData()
     }
 
+    /// Every app on the Mac by memory, helpers grouped under their app.
+    private func reloadApps() {
+        let monitor = AgentMonitor.shared
+        if let system = monitor.systemMemory {
+            total.stringValue = "\(Format.memory(system.used)) of \(Format.memory(system.total))"
+            let pressure = system.pressure == .normal ? "normal" : (system.pressure == .warning ? "high" : "critical")
+            subtitle.stringValue = "used on this Mac · swap \(Format.memory(system.swapUsed)) · pressure \(pressure)"
+            total.textColor = system.pressure == .normal ? Theme.text : (system.pressure == .warning ? Theme.working : Theme.needsYou)
+        }
+        subtitle.textColor = Theme.faint
+        note.stringValue = "Includes compressed and swapped memory, so it can add up to more than RAM. System processes aren't listed."
+        rows = monitor.apps.isEmpty ? [.header("Measuring…")] : monitor.apps.prefix(60).map { .app($0) }
+        table.reloadData()
+    }
+
     private func state(of session: AgentSession) -> AgentState {
         if let tabID = session.tabID, WorkspaceStore.shared.tab(id: tabID)?.needsAttention == true { return .needsYou }
         if session.isWorking { return .working }
@@ -117,6 +180,7 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if case .header = rows[row] { return 28 }
+        if case .app = rows[row] { return 46 }
         return 84
     }
 
@@ -131,6 +195,10 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
                 label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
                 label.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
             ])
+            return cell
+        case .app(let usage):
+            let cell = AppMemoryRowView()
+            cell.configure(usage, maxMemory: AgentMonitor.shared.apps.first?.memory ?? 1)
             return cell
         case .session(let session):
             let cell = AgentRowView()
@@ -263,6 +331,61 @@ final class AgentRowView: NSView {
         button.font = Theme.font(11)
         if destructive { button.contentTintColor = Theme.needsYou }
         return button
+    }
+}
+
+/// One app: icon, name, memory, process count, relative bar.
+@MainActor
+final class AppMemoryRowView: NSView {
+    private let icon = NSImageView()
+    private let name = Theme.label("", size: 12.5, weight: .medium)
+    private let memory = Theme.label("", size: 12, mono: true)
+    private let detail = Theme.label("", size: 10.5, color: Theme.faint)
+    private let bar = MemoryBar()
+
+    init() {
+        super.init(frame: .zero)
+        memory.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [icon, name, memory, detail, bar] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            icon.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            name.centerYAnchor.constraint(equalTo: icon.centerYAnchor, constant: -1),
+            memory.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 8),
+            memory.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            memory.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            detail.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            detail.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 1),
+            bar.leadingAnchor.constraint(equalTo: detail.trailingAnchor, constant: 8),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            bar.centerYAnchor.constraint(equalTo: detail.centerYAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 3),
+        ])
+        detail.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ usage: SystemMemory.AppUsage, maxMemory: UInt64) {
+        name.stringValue = usage.name
+        memory.stringValue = Format.memory(usage.memory)
+        detail.stringValue = usage.processes == 1 ? "1 process" : "\(usage.processes) processes"
+        if let path = usage.appPath {
+            icon.image = NSWorkspace.shared.icon(forFile: path)
+        } else {
+            icon.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+            icon.contentTintColor = Theme.muted
+        }
+        bar.fraction = CGFloat(Double(usage.memory) / Double(max(maxMemory, 1)))
+        bar.color = Theme.accent
+        toolTip = usage.appPath ?? usage.name
     }
 }
 

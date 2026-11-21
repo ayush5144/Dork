@@ -62,19 +62,27 @@ final class AgentMonitor: NSObject {
     private(set) var portsByTab: [UUID: [Int]] = [:]
     /// Git branch and changes for each workspace's current folder.
     private(set) var gitByDirectory: [String: GitInfo] = [:]
+    /// The whole Mac's memory, updated with every scan.
+    private(set) var systemMemory: SystemMemory.Snapshot?
+    /// Memory per app; only computed while someone is looking at it (`wantsAppBreakdown`).
+    private(set) var apps: [SystemMemory.AppUsage] = []
+    var wantsAppBreakdown = false
 
     func refresh() {
         let scanner = self.scanner
         // The folders the workspace cards show: each workspace's active tab.
         let directories = Array(Set(WorkspaceStore.shared.workspaces.compactMap { $0.activeTab?.cwd }))
+        let breakdown = wantsAppBreakdown
         queue.async {
-            let result = scanner.scan(directories: directories)
+            let result = scanner.scan(directories: directories, appBreakdown: breakdown)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let monitor = AgentMonitor.shared
                     monitor.sessions = result.sessions
                     monitor.portsByTab = result.portsByTab
                     monitor.gitByDirectory = result.git
+                    monitor.systemMemory = result.system
+                    if breakdown { monitor.apps = result.apps }
                     monitor.checkMemoryLimit()
                     NotificationCenter.default.post(name: AgentMonitor.didUpdate, object: nil)
                 }
@@ -176,9 +184,11 @@ final class AgentScanner: @unchecked Sendable {
         let sessions: [AgentSession]
         let portsByTab: [UUID: [Int]]
         let git: [String: GitInfo]
+        let system: SystemMemory.Snapshot
+        let apps: [SystemMemory.AppUsage]
     }
 
-    func scan(directories: [String]) -> Result {
+    func scan(directories: [String], appBreakdown: Bool) -> Result {
         let records = ProcessScanner.userProcesses()
         var children: [pid_t: [ProcessScanner.Record]] = [:]
         for record in records { children[record.ppid, default: []].append(record) }
@@ -193,7 +203,9 @@ final class AgentScanner: @unchecked Sendable {
 
         return Result(sessions: sessions(records: records, children: children),
                       portsByTab: ports(records: records),
-                      git: git)
+                      git: git,
+                      system: SystemMemory.snapshot(),
+                      apps: appBreakdown ? SystemMemory.apps(from: records) : [])
     }
 
     /// Listening ports of processes running in Dork tabs, grouped by tab. Dork's direct children are

@@ -63,6 +63,7 @@ enum MainMenu {
         let agents = submenu(in: bar, title: "Agents")
         item(agents, "Show Agents", #selector(Split.showAgents(_:)), "")
         item(agents, "Close Stale Sessions…", #selector(Split.closeStaleSessions(_:)), "")
+        item(agents, "Memory by App", #selector(Split.showAllApps(_:)), "")
 
         let window = submenu(in: bar, title: "Window")
         // Hides the window; sessions keep running. (⌘W closes a tab, ⌘Q quits.)

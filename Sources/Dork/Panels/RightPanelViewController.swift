@@ -64,6 +64,7 @@ final class RightPanelViewController: NSViewController {
     }
 
     var filesPanel: FilesPanelViewController? { sections[.files] as? FilesPanelViewController }
+    var agentsPanel: AgentsPanelViewController? { sections[.agents] as? AgentsPanelViewController }
 
     @objc private func segmentChanged() {
         if let section = Section(rawValue: segments.selectedSegment) { show(section) }

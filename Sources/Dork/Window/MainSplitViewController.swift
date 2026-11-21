@@ -181,7 +181,16 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         rightPanel.filesPanel?.focusSearch()
     }
     @objc func showFind(_ sender: Any?) { show(.find) }
-    @objc func showAgents(_ sender: Any?) { show(.agents) }
+    @objc func showAgents(_ sender: Any?) {
+        show(.agents)
+        rightPanel.agentsPanel?.setMode(.claude)
+    }
+
+    /// Every app on the Mac by memory (from the Mac memory bar).
+    @objc func showAllApps(_ sender: Any?) {
+        show(.agents)
+        rightPanel.agentsPanel?.setMode(.apps)
+    }
     @objc func showHistory(_ sender: Any?) { show(.history) }
 
     private func show(_ section: RightPanelViewController.Section) {
@@ -229,6 +238,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Search Files…", "⌘P") { [weak self] in self?.searchFiles(nil) },
             .init("Find in Workspace", "⇧⌘F") { [weak self] in self?.showFind(nil) },
             .init("Show Agents", "⇧⌘A") { [weak self] in self?.showAgents(nil) },
+            .init("Show Memory by App", "") { [weak self] in self?.showAllApps(nil) },
             .init("Show History", "⇧⌘H") { [weak self] in self?.showHistory(nil) },
             .init("Close Stale Claude Sessions…", "") { [weak self] in self?.closeStaleSessions(nil) },
             .init("Toggle Sidebar", "⌘B") { [weak self] in self?.toggleWorkspaceSidebar(nil) },

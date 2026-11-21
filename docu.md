@@ -153,3 +153,10 @@
 - setup.md Building Dork.app: install quits Dork, Spotlight registration, ~/.dork-dev for debug builds
 - README.md: feature summary brought up to date
 
+## 2026-11-21 — Mac memory bar and memory by app
+
+- SystemMemory.swift: Mac memory snapshot (used, swap, pressure) and per-app breakdown; AgentMonitor publishes both (breakdown only while viewed)
+- Sidebar: two stat bars (Mac memory, Claude sessions); Agents panel: Claude sessions / All apps switch; Agents menu and palette: Memory by App
+- ViewDump: --show <section>
+- architecture.md (sidebar, memory tracking), performance.md rule 5, checklist.md updated
+
