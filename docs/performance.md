@@ -39,6 +39,16 @@ Agent scan of ~430 processes: about 2 ms every 5 seconds, on a background queue.
 
 An Instruments run over a day of real use is still to do.
 
+### Compared with cmux (2026-11-21, footprint as Activity Monitor shows it)
+
+| | cmux | Dork |
+|---|---|---|
+| Main app memory | 506 MB (up 23 days, many sessions) | 126 MB (just launched) |
+| Helper processes | 6, 83 MB | none |
+| App size on disk | 233 MB | 16 MB |
+
+Not a like-for-like run (different uptime and tab count). Dork is lighter by design: no web views, no helper processes, hidden tabs don't draw. A fair comparison runs both with the same tabs for a day.
+
 ## Known memory pressure on this Mac
 
 16 GB RAM. On 2026-11-21 there were 7 Claude Code sessions using ~2.9 GB together, one alive for 23 days and one for 5 days. Old sessions that are never closed are a main cause of macOS's "out of application memory" pauses, which a terminal alone cannot fix. That is why the Agents panel flags and closes stale sessions.

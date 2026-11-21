@@ -146,3 +146,10 @@
 - SelfTest organize: naming checks
 - architecture.md, checklist.md updated
 
+## 2026-11-21 — Docs sync: roadmap, performance, setup, README
+
+- roadmap.md Status: ports, hooks and the cmux-style work marked done; link to checklist.md
+- performance.md: cmux vs Dork memory and size comparison, with its caveats
+- setup.md Building Dork.app: install quits Dork, Spotlight registration, ~/.dork-dev for debug builds
+- README.md: feature summary brought up to date
+

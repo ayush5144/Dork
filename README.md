@@ -4,7 +4,7 @@
 
 A fast, native macOS workspace for AI coding agents, built on [libghostty](https://github.com/ghostty-org/ghostty).
 
-Workspaces on the left, tabs in the center, Files / Find / Agents / History on the right, a command palette on ⇧⌘P. Dork knows which tabs are Claude Code sessions, what state they're in, how much memory they use, and closes stale ones without losing the conversation.
+Workspaces on the left, tabs in the center, Files / Find / Agents / History on the right, a command palette on ⇧⌘P. Dork knows which tabs are Claude Code sessions, exactly what they're doing and when they need you (through hooks, without editing your Claude settings), how much memory they use, and closes stale ones without losing the conversation. Workspace cards show status, branch, folder and port links; closing the window keeps every session running.
 
 Status: early. See [docs/roadmap.md](docs/roadmap.md).
 

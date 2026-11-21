@@ -23,10 +23,13 @@ Each milestone ends with something usable.
 - [x] Milestone 3: Files (live) and Find (ripgrep)
 - [x] Milestone 4: agent layer without hooks: state per tab and workspace, Agents panel with memory, stale closing and resume, History, "needs you" notifications and Dock badge
 - [x] Command palette, full menu bar and shortcuts, Dork.app in /Applications
+- [x] Ports per workspace (links on workspace cards)
+- [x] Claude Code hooks for exact "needs you" and activity (on by default, never edits the user's Claude settings)
+- [x] Workspace cards like cmux, names following the active tab, find in terminal, session restore, memory guardrail, drag and drop, renaming and reordering
 - [ ] Splits
-- [ ] Ports per workspace (shown in the mockup)
-- [ ] Optional Claude Code hooks for exact "needs you" on permission prompts
 - [ ] Instruments baseline on a long day of use
+
+The detailed work queue is [checklist.md](checklist.md).
 
 
 ## Switching from cmux
