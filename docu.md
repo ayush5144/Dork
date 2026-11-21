@@ -96,3 +96,12 @@
 - SettingsWindowController: fixed a crash when opening Settings (grid column configured before rows existed); rebuilt as headed groups with plain-sentence labels; sections General / Terminal / Claude; window fits each section
 - architecture.md: Settings table updated
 
+## 2026-11-21 — Workspace cards, one background color, last tab closes workspace
+
+- WorkspaceRowView: live status, branch · folder, tabs/memory/stale, port links; GitInfo (branch from HEAD); ProcessScanner.listeningPorts; AgentMonitor collects ports per tab (by DORK_TAB_ID on terminal processes) and branch per active folder
+- Theme: panel = background, one lighter shade for hover/selection/active tab
+- WorkspaceStore: closing the last tab closes the workspace, or opens a fresh terminal if it is the only one
+- build-app.sh: quits a running Dork itself and registers the app with Launch Services and Spotlight
+- ViewDump: --dump-delay
+- architecture.md: sidebar and color rules; checklist.md: done items and the pending dirty marker
+

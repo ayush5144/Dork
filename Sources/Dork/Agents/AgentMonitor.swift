@@ -58,14 +58,24 @@ final class AgentMonitor: NSObject {
 
     @objc private func timerFired() { refresh() }
 
+    /// Ports each Dork tab's programs are listening on (dev servers), sorted.
+    private(set) var portsByTab: [UUID: [Int]] = [:]
+    /// Git branch and changes for each workspace's current folder.
+    private(set) var gitByDirectory: [String: GitInfo] = [:]
+
     func refresh() {
         let scanner = self.scanner
+        // The folders the workspace cards show: each workspace's active tab.
+        let directories = Array(Set(WorkspaceStore.shared.workspaces.compactMap { $0.activeTab?.cwd }))
         queue.async {
-            let found = scanner.scan()
+            let result = scanner.scan(directories: directories)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    AgentMonitor.shared.sessions = found
-                    AgentMonitor.shared.checkMemoryLimit()
+                    let monitor = AgentMonitor.shared
+                    monitor.sessions = result.sessions
+                    monitor.portsByTab = result.portsByTab
+                    monitor.gitByDirectory = result.git
+                    monitor.checkMemoryLimit()
                     NotificationCenter.default.post(name: AgentMonitor.didUpdate, object: nil)
                 }
             }
@@ -159,8 +169,16 @@ final class AgentScanner: @unchecked Sendable {
 
     private var known: [Key: Known] = [:]
     private var sessionIDs: [Key: String] = [:]
+    /// Which Dork tab a process belongs to (from DORK_TAB_ID), cached per process.
+    private var tabOf: [Key: UUID?] = [:]
 
-    func scan() -> [AgentSession] {
+    struct Result: Sendable {
+        let sessions: [AgentSession]
+        let portsByTab: [UUID: [Int]]
+        let git: [String: GitInfo]
+    }
+
+    func scan(directories: [String]) -> Result {
         let records = ProcessScanner.userProcesses()
         var children: [pid_t: [ProcessScanner.Record]] = [:]
         for record in records { children[record.ppid, default: []].append(record) }
@@ -168,7 +186,38 @@ final class AgentScanner: @unchecked Sendable {
         let live = Set(records.map { Key(pid: $0.pid, start: $0.startTime) })
         known = known.filter { live.contains($0.key) }
         sessionIDs = sessionIDs.filter { live.contains($0.key) }
+        tabOf = tabOf.filter { live.contains($0.key) }
 
+        var git: [String: GitInfo] = [:]
+        for directory in directories { git[directory] = GitInfo.read(for: directory) }
+
+        return Result(sessions: sessions(records: records, children: children),
+                      portsByTab: ports(records: records),
+                      git: git)
+    }
+
+    /// Listening ports of processes running in Dork tabs, grouped by tab. Dork's direct children are
+    /// root-owned `login` processes that this scan can't see, so a process's tab comes from its own
+    /// DORK_TAB_ID (read once per process). Only processes attached to a terminal are checked.
+    private func ports(records: [ProcessScanner.Record]) -> [UUID: [Int]] {
+        var result: [UUID: Set<Int>] = [:]
+        for record in records where record.tty != -1 {
+            let key = Key(pid: record.pid, start: record.startTime)
+            let tab: UUID?
+            if let cached = tabOf[key] {
+                tab = cached
+            } else {
+                tab = ProcessScanner.arguments(of: record.pid)?.environment["DORK_TAB_ID"].flatMap(UUID.init(uuidString:))
+                tabOf[key] = tab
+            }
+            guard let tab else { continue }
+            let ports = ProcessScanner.listeningPorts(of: record.pid)
+            if !ports.isEmpty { result[tab, default: []].formUnion(ports) }
+        }
+        return result.mapValues { $0.sorted() }
+    }
+
+    private func sessions(records: [ProcessScanner.Record], children: [pid_t: [ProcessScanner.Record]]) -> [AgentSession] {
         // Interactive Claude sessions: Claude processes attached to a terminal.
         var claude: [ProcessScanner.Record] = []
         var claudePIDs = Set<pid_t>()

@@ -195,7 +195,7 @@ final class TabItemView: NSView {
     }
 
     private func updateAppearance() {
-        layer?.backgroundColor = (isActive ? Theme.background : (isHovered ? Theme.panelRaised : Theme.panel)).cgColor
+        layer?.backgroundColor = (isActive ? Theme.panelRaised : (isHovered ? Theme.panelRaised.withAlphaComponent(0.5) : Theme.panel)).cgColor
         title.textColor = isActive || isHovered ? Theme.text : Theme.muted
         closeButton.alphaValue = isActive || isHovered ? 1 : 0
         needsDisplay = true

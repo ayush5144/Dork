@@ -104,6 +104,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             for (row, workspace) in workspaces.enumerated() {
                 (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.configure(workspace, index: row, active: isActive(workspace))
             }
+            // Cards grow a line when a port appears.
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<workspaces.count))
         } else {
             table.reloadData()
         }
@@ -128,6 +130,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { WorkspaceStore.shared.workspaces.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        let workspaces = WorkspaceStore.shared.workspaces
+        return workspaces.indices.contains(row) ? WorkspaceRowView.height(for: workspaces[row]) : Theme.sidebarRowHeight
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let view = tableView.makeView(withIdentifier: WorkspaceRowView.identifier, owner: self) as? WorkspaceRowView ?? WorkspaceRowView()
@@ -189,16 +196,29 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     }
 }
 
-/// One workspace row: state dot, name, shortcut, state · tabs · memory · stale, folder.
+/// One workspace card. The name is the user's; everything under it is live:
+///
+///     ● Dork                              ×
+///       Claude is waiting for your input
+///       main* · ~/dev/dork
+///       2 tabs · 450 MB · 1 stale
+///       :3000  :5173
 @MainActor
 final class WorkspaceRowView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("WorkspaceRow")
 
+    /// Card height: four lines, plus one when there are port links.
+    static func height(for workspace: Workspace) -> CGFloat {
+        ports(for: workspace).isEmpty ? 84 : 104
+    }
+
     private let dot = StatusDot()
     private let name = Theme.label("", size: 13, weight: .semibold)
     private let shortcut = Theme.label("", size: 11, color: Theme.faint, mono: true)
-    private let meta = Theme.label("", size: 11.5, color: Theme.muted)
-    private let path = Theme.label("", size: 11, color: Theme.faint, mono: true)
+    private let status = Theme.label("", size: 11.5)
+    private let location = Theme.label("", size: 11, color: Theme.muted, mono: true)
+    private let meta = Theme.label("", size: 11, color: Theme.faint)
+    private let portLinks = NSStackView()
     private let closeButton = Theme.iconButton("xmark", tooltip: "Close Workspace (⇧⌘W)", action: #selector(closeClicked), target: nil)
     private var active = false
     private var hovered = false { didSet { updateHover() } }
@@ -212,7 +232,14 @@ final class WorkspaceRowView: NSTableCellView {
         layer?.cornerRadius = Theme.cornerRadius
         closeButton.target = self
         closeButton.isHidden = true
-        for view in [dot, name, shortcut, meta, path, closeButton] as [NSView] {
+        portLinks.orientation = .horizontal
+        portLinks.spacing = 8
+        let lines = NSStackView(views: [status, location, meta, portLinks])
+        lines.orientation = .vertical
+        lines.alignment = .leading
+        lines.spacing = 2
+        lines.detachesHiddenViews = true
+        for view in [dot, name, shortcut, closeButton, lines] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -223,22 +250,22 @@ final class WorkspaceRowView: NSTableCellView {
             dot.heightAnchor.constraint(equalToConstant: 8),
             name.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
             name.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            shortcut.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 6),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: shortcut.leadingAnchor, constant: -6),
             shortcut.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             shortcut.centerYAnchor.constraint(equalTo: name.centerYAnchor),
-            // The × takes the shortcut's place while the pointer is over the card.
+            // The × takes the shortcut's place on the open workspace and while hovered.
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             closeButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
-            meta.leadingAnchor.constraint(equalTo: name.leadingAnchor),
-            meta.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-            meta.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2),
-            path.leadingAnchor.constraint(equalTo: name.leadingAnchor),
-            path.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-            path.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 1),
+            lines.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            lines.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            lines.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 3),
         ])
         shortcut.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for label in [status, location, meta] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
     }
 
     @available(*, unavailable)
@@ -249,26 +276,65 @@ final class WorkspaceRowView: NSTableCellView {
         let state = workspace.agentState
         dot.color = Theme.color(for: state)
         name.stringValue = workspace.name
-        // The ⌃1–⌃9 hint only matters when there is more than one workspace to switch between.
         shortcut.stringValue = index < 9 && WorkspaceStore.shared.workspaces.count > 1 ? "⌃\(index + 1)" : ""
 
-        var parts: [String] = []
-        if state != .shell { parts.append(state.label) }
-        parts.append(workspace.tabs.count == 1 ? "1 tab" : "\(workspace.tabs.count) tabs")
+        let (statusText, statusColor) = Self.status(for: workspace, state: state)
+        status.stringValue = statusText
+        status.textColor = statusColor
+
+        // Where the workspace is now: its active tab's folder, with the git branch when it is a repository.
+        let directory = workspace.activeTab?.cwd ?? workspace.folder
+        let branch = AgentMonitor.shared.gitByDirectory[directory]?.label
+        location.stringValue = [branch, Format.path(directory)].compactMap { $0 }.joined(separator: " · ")
+        location.toolTip = directory
+
+        var parts = [workspace.tabs.count == 1 ? "1 tab" : "\(workspace.tabs.count) tabs"]
         let memory = workspace.agentMemory
         if memory > 0 { parts.append(Format.memory(memory)) }
         let stale = workspace.staleCount
         if stale > 0 { parts.append("\(stale) stale") }
         meta.stringValue = parts.joined(separator: " · ")
-        meta.textColor = state == .needsYou ? Theme.needsYou : (state == .working ? Theme.working : Theme.muted)
 
-        path.stringValue = Format.path(workspace.folder)
-        toolTip = workspace.folder
-        setAccessibilityLabel("Workspace \(workspace.name), \(meta.stringValue)")
+        for view in portLinks.arrangedSubviews { portLinks.removeView(view) }
+        let ports = Self.ports(for: workspace)
+        for port in ports.prefix(5) {
+            let link = ClosureButton(title: ":\(port)") {
+                if let url = URL(string: "http://localhost:\(port)") { NSWorkspace.shared.open(url) }
+            }
+            link.isBordered = false
+            link.attributedTitle = NSAttributedString(string: ":\(port)", attributes: [
+                .font: Theme.mono(11), .foregroundColor: Theme.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ])
+            link.toolTip = "Open http://localhost:\(port)"
+            portLinks.addArrangedSubview(link)
+        }
+        portLinks.isHidden = ports.isEmpty
+
+        toolTip = nil
+        setAccessibilityLabel("Workspace \(workspace.name), \(statusText), \(location.stringValue)")
         layer?.backgroundColor = active ? Theme.accentFill.cgColor : NSColor.clear.cgColor
         layer?.borderWidth = active ? 1 : 0
         layer?.borderColor = Theme.accent.withAlphaComponent(0.35).cgColor
         updateHover()
+    }
+
+    /// One plain sentence about what is happening in the workspace.
+    private static func status(for workspace: Workspace, state: AgentState) -> (String, NSColor) {
+        switch state {
+        case .needsYou: return ("Claude is waiting for your input", Theme.needsYou)
+        case .working: return ("Claude is working", Theme.working)
+        case .stale: return ("Claude is idle · stale", Theme.working)
+        case .idle: return ("Claude is idle", Theme.muted)
+        case .shell:
+            if let busy = workspace.tabs.first(where: { $0.surface.needsConfirmBeforeClosing }) {
+                return ("Running \(busy.displayTitle)", Theme.muted)
+            }
+            return ("Ready", Theme.faint)
+        }
+    }
+
+    static func ports(for workspace: Workspace) -> [Int] {
+        Array(Set(workspace.tabs.flatMap { AgentMonitor.shared.portsByTab[$0.id] ?? [] })).sorted()
     }
 
     /// Like tabs: × on the open workspace, and on others only while hovered (replacing the ⌃ hint).

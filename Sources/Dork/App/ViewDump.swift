@@ -1,14 +1,18 @@
 #if DEBUG
 import AppKit
 
-/// Developer tool, debug builds only: `swift run Dork --dump-views out.png` saves an image of the
-/// window after 4 seconds. Used to check layout without screen-recording permission.
+/// Developer tool, debug builds only: `swift run Dork --dump-views out.png [--dump-delay 8]` saves an
+/// image of the window after 4 (or the given) seconds. Used to check layout without screen-recording
+/// permission. Agent data (ports, git, sessions) arrives with the scan every 5 seconds, so use a delay of
+/// 7 or more to see it.
 @MainActor
 enum ViewDump {
     static func run() {
-        guard let index = CommandLine.arguments.firstIndex(of: "--dump-views"), CommandLine.arguments.indices.contains(index + 1) else { return }
-        let path = CommandLine.arguments[index + 1]
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--dump-views"), arguments.indices.contains(index + 1) else { return }
+        let path = arguments[index + 1]
+        let delay = arguments.firstIndex(of: "--dump-delay").flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil } ?? 4
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             MainActor.assumeIsolated {
                 guard let window = NSApp.windows.first(where: { $0.contentViewController is MainSplitViewController }),
                       let frameView = window.contentView?.superview,

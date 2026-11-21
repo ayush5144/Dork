@@ -4,9 +4,12 @@ import AppKit
 @MainActor
 enum Theme {
     // MARK: Colors (match mockups/index.html)
+    /// One background for the whole window (sidebar, tab bar, terminal, right panel), like cmux.
+    /// Areas are separated by thin `border` lines, not by different shades.
     static let background = rgb(0x15161c)
-    static let panel = rgb(0x1a1b22)
-    static let panelRaised = rgb(0x1f2029)
+    static let panel = background
+    /// The only lighter shade: hover, selection and the active tab.
+    static let panelRaised = rgb(0x22232d)
     static let border = rgb(0x2a2c37)
     static let text = rgb(0xd8dae3)
     static let muted = rgb(0x868ba0)

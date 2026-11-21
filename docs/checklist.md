@@ -16,12 +16,16 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
 - [ ] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
 - [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
+- [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names stay the user's (no generated titles). Closing the last tab closes the workspace.
+- [x] **One background color** across sidebar, tab bar, terminal and right panel.
 - [ ] **Font and theme settings**: font family and size, a few built-in themes (Dork dark first).
-- [ ] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
+- [x] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
 - [ ] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:
   - A `claude` shim in `~/.dork/bin`, first on `PATH` in Dork shells, starts the real Claude with an extra `--settings` file holding Dork's hooks. The user's own Claude settings are never edited.
   - Hooks (Notification, PermissionRequest, Stop, UserPromptSubmit, SessionStart) send one JSON line to Dork over `~/.dork/agent.sock` (`0600`).
   - Works with the user's `claude` shell function because it ends in `command claude`. zsh puts `~/.local/bin` first after `.zshrc`, so Dork re-adds its shim first at the first prompt (zsh only).
+
+- [ ] **Uncommitted-changes marker** on workspace cards (`main*`). Running `git status` from the background scan stalled the scan; needs a bounded approach that is proven not to block.
 
 ## Later
 

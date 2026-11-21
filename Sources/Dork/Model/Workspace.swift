@@ -146,6 +146,16 @@ final class WorkspaceStore {
             // Like browsers: focus the tab to the right, or the new last tab.
             workspace.activeTabID = (workspace.tabs.indices.contains(index) ? workspace.tabs[index] : workspace.tabs.last)?.id
         }
+        // A workspace is its terminals: closing the last one closes the workspace. With no other
+        // workspace left, open a fresh terminal instead of an empty screen.
+        if workspace.tabs.isEmpty {
+            if workspaces.count > 1 {
+                close(workspace)
+                return
+            }
+            addTab(to: workspace, cwd: tab.cwd)
+            return
+        }
         changed()
     }
 

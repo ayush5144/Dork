@@ -89,6 +89,26 @@ enum ProcessScanner {
         return path.isEmpty ? nil : path
     }
 
+    /// TCP ports a process is listening on (dev servers and the like).
+    static func listeningPorts(of pid: pid_t) -> [Int] {
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return [] }
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / MemoryLayout<proc_fdinfo>.stride)
+        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, bytes)
+        guard filled > 0 else { return [] }
+        var ports: [Int] = []
+        for fd in fds.prefix(Int(filled) / MemoryLayout<proc_fdinfo>.stride) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP),
+                  info.psi.soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN else { continue }
+            let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport)))
+            if port > 0 { ports.append(port) }
+        }
+        return ports
+    }
+
     /// Last time the user typed into a terminal (input) and the last time anything was printed to it (output).
     /// This is the same signal the `w` command uses for idle time.
     static func terminalActivity(_ tty: dev_t) -> (input: Date, output: Date)? {
