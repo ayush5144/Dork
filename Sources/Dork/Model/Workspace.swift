@@ -15,6 +15,17 @@ final class Tab {
     /// Text to type once the shell shows its first prompt (for example `claude --resume <id>`).
     /// Typed then, not at launch, so it appears once at the prompt instead of echoed before the shell starts.
     var pendingInput: String?
+    /// Set when the shell first reports in (at its first prompt).
+    var hasShownPrompt = false
+    let createdAt = Date()
+
+    /// Whether closing this tab should ask first. A shell that hasn't shown its first prompt yet is
+    /// still starting up, not running anything you care about, so it closes without asking. (After 10
+    /// seconds without a prompt, for example without shell integration, the normal check applies.)
+    var needsConfirmBeforeClosing: Bool {
+        if !hasShownPrompt, Date().timeIntervalSince(createdAt) < 10 { return false }
+        return surface.needsConfirmBeforeClosing
+    }
 
     init(cwd: String, initialInput: String? = nil) {
         id = UUID()
@@ -146,14 +157,10 @@ final class WorkspaceStore {
             // Like browsers: focus the tab to the right, or the new last tab.
             workspace.activeTabID = (workspace.tabs.indices.contains(index) ? workspace.tabs[index] : workspace.tabs.last)?.id
         }
-        // A workspace is its terminals: closing the last one closes the workspace. With no other
-        // workspace left, open a fresh terminal instead of an empty screen.
-        if workspace.tabs.isEmpty {
-            if workspaces.count > 1 {
-                close(workspace)
-                return
-            }
-            addTab(to: workspace, cwd: tab.cwd)
+        // A workspace is its terminals: closing the last one closes the workspace. The only workspace
+        // stays, empty, with a New Tab prompt (opening a replacement silently looked like close did nothing).
+        if workspace.tabs.isEmpty, workspaces.count > 1 {
+            close(workspace)
             return
         }
         changed()
@@ -203,6 +210,7 @@ final class WorkspaceStore {
             }
         }
         surface.onPwdChange = { [weak self, weak tab] pwd in
+            tab?.hasShownPrompt = true
             // The shell reports its directory just before drawing the prompt; wait until the line
             // editor is ready, or the terminal echoes the text once on its own.
             if let tab, tab.pendingInput != nil {

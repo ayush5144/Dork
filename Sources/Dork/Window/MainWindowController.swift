@@ -42,6 +42,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Panel toggles live in the real title bar so they stay clickable when the panels are hidden.
         addTitlebarButton(symbol: "sidebar.left", tooltip: "Show or Hide Sidebar (⌘B)",
                           action: #selector(MainSplitViewController.toggleWorkspaceSidebar(_:)), side: .leading)
+        addTitlebarButton(symbol: "plus", tooltip: "New Workspace (⌘N)",
+                          action: #selector(MainSplitViewController.newWorkspace(_:)), side: .leading)
         addTitlebarButton(symbol: "sidebar.right", tooltip: "Show or Hide Right Panel (⌘\\)",
                           action: #selector(MainSplitViewController.toggleRightPanel(_:)), side: .trailing)
     }

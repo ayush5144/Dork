@@ -141,7 +141,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     }
 
     func requestClose(_ workspace: Workspace) {
-        let busy = workspace.tabs.filter { $0.surface.needsConfirmBeforeClosing }
+        let busy = workspace.tabs.filter { $0.needsConfirmBeforeClosing }
         guard !busy.isEmpty, let window = view.window else {
             WorkspaceStore.shared.close(workspace)
             return

@@ -16,8 +16,6 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     override func loadView() {
         let root = FilledView(Theme.panel)
 
-        let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
-        let addButton = Theme.iconButton("plus", tooltip: "New Workspace (⌘N)", action: #selector(MainSplitViewController.newWorkspace(_:)), target: nil)
 
         let column = NSTableColumn(identifier: .init("workspace"))
         table.addTableColumn(column)
@@ -60,18 +58,13 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
 
         meter.onClick = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
-        for view in [header, addButton, scroll, fade, frost] as [NSView] {
+        for view in [scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
-            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            addButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            addButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            addButton.widthAnchor.constraint(equalToConstant: 22),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            // No header: the cards start right under the title bar, like cmux. New Workspace is the + in the title bar.
+            scroll.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -326,7 +319,7 @@ final class WorkspaceRowView: NSTableCellView {
         case .stale: return ("Claude is idle · stale", Theme.working)
         case .idle: return ("Claude is idle", Theme.muted)
         case .shell:
-            if let busy = workspace.tabs.first(where: { $0.surface.needsConfirmBeforeClosing }) {
+            if let busy = workspace.tabs.first(where: { $0.needsConfirmBeforeClosing }) {
                 return ("Running \(busy.displayTitle)", Theme.muted)
             }
             return ("Ready", Theme.faint)

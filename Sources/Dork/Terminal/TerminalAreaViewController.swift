@@ -173,7 +173,7 @@ final class TerminalAreaViewController: NSViewController {
 
     /// Closes a tab, asking first if something other than an idle shell is running in it.
     func requestClose(_ tab: Tab) {
-        guard tab.surface.needsConfirmBeforeClosing, let window = view.window else {
+        guard tab.needsConfirmBeforeClosing, let window = view.window else {
             WorkspaceStore.shared.close(tab)
             return
         }

@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openTabFromCommandLine()
         #if DEBUG
         ViewDump.run()
+        SelfTest.run()
         #endif
 
         let controller = MainWindowController()
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let busy = WorkspaceStore.shared.allTabs.filter { $0.surface.needsConfirmBeforeClosing }
+        let busy = WorkspaceStore.shared.allTabs.filter { $0.needsConfirmBeforeClosing }
         guard !busy.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit Dork?"

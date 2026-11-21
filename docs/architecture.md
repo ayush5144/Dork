@@ -20,14 +20,14 @@ No Electron, and no web views in the main window.
 
 All three panes are plain split-view panes on **one background color** (the terminal's), separated only by thin lines; the single lighter shade marks hover, selection and the active tab. The system sidebar and inspector pane styles are not used: on macOS 26 they add materials and title-bar behavior that painted over Dork's colors and hid controls.
 
+- **Title bar:** sidebar toggle and + (New Workspace) after the traffic lights; right-panel toggle at the far right. There is no "Workspaces" header: the cards start right under the title bar.
 - **Left sidebar:** workspaces. A workspace is a set of live terminals, not a fixed folder: its card describes what is happening in them and follows them wherever they `cd`. Each card shows:
   - the workspace's name (yours: "Dork", "Dork 2", or what you renamed it to; never generated), the ⌃1–⌃9 shortcut when there is more than one workspace, and × on the open workspace and on hover;
   - one status sentence: "Claude is waiting for your input", "Claude is working", "Claude is idle", "Running <command>", or "Ready";
   - the git branch and folder of the active tab (`main · ~/dev/dork`); the branch is read from the repository's HEAD file;
   - tab count, Claude memory and stale count;
   - links for ports that programs in its tabs listen on (`:3000`), opening `http://localhost:<port>`.
-  New workspaces open in the home folder right away, named "Dork", "Dork 2", …; Open Folder as Workspace picks a folder. Closing a workspace's last tab closes the workspace; if it is the only one, a fresh terminal opens in it instead of an empty screen. Click to switch, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents. The list scrolls underneath the meter, which is frosted glass, so a half-visible workspace and a soft fade show there is more below.
-- **Title bar:** a sidebar toggle after the traffic lights and a right-panel toggle at the far right. They are title-bar accessories, so they stay clickable when the panels are hidden.
+  New workspaces open in the home folder right away, named "Dork", "Dork 2", …; Open Folder as Workspace picks a folder. Closing a workspace's last tab closes the workspace; the only workspace stays, empty, with a New Tab prompt. Click to switch, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents. The list scrolls underneath the meter, which is frosted glass, so a half-visible workspace and a soft fade show there is more below.
 - **Right panel:** Files, Find, Agents, History, and × to close the panel.
 - **Files** works like stepping into a worktree. The panel is always *in* one folder, and it **follows the terminal** (terminal → Files only):
   - A `cd` in the active tab, switching tabs, or switching workspaces moves the panel to that tab's folder (new tabs start in the workspace folder). The shell reports its directory after every `cd` through shell integration.
@@ -67,7 +67,7 @@ Defined once, in `App/MainMenu.swift`.
 
 **Find in terminal** (⌘F) opens a bar at the top right of the terminal. It uses libghostty's own search: matches are highlighted in the scrollback, the bar shows "3 of 12", and switching tabs ends the search.
 
-Closing a tab, workspace or the app asks first when something other than an idle shell is running.
+Closing a tab, workspace or the app asks first when something other than an idle shell is running. A shell that hasn't shown its first prompt yet (still starting) closes without asking; after 10 seconds without a prompt the normal check applies.
 
 The interactive layout mockup is [mockups/index.html](../mockups/index.html).
 

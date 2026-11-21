@@ -105,3 +105,11 @@
 - ViewDump: --dump-delay
 - architecture.md: sidebar and color rules; checklist.md: done items and the pending dirty marker
 
+## 2026-11-21 — Close behavior fixed and tested; header moved to the title bar
+
+- Closing the only tab of the only workspace leaves it empty with New Tab (no silent replacement)
+- Tab.needsConfirmBeforeClosing: a shell still starting closes without the false "process running" question
+- Sidebar header removed; + (New Workspace) is a title-bar button
+- SelfTest (debug): `--self-test close` covers four close scenarios
+- architecture.md, CLAUDE.md updated
+
