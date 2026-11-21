@@ -78,3 +78,11 @@
 - MainSplitViewController: default sidebar 260 pt, right panel 300 pt (sidebar 220–420)
 - architecture.md: window size and default pane widths
 
+## 2026-11-21 — Settings sections, session restore, memory guardrail
+
+- SettingsWindowController: General / Terminal / Agents sections; Settings.swift: restore mode, guardrail on/off and limit
+- WorkspaceStore saves each tab's Claude session and restores it per the setting; typed input waits for the shell's first prompt
+- AgentMonitor: memory guardrail with one notification per crossing; meter and Agents turn red when over
+- ViewDump kept as a debug-only developer tool
+- architecture.md: new Settings section; checklist.md: first three items done; CLAUDE.md: --dump-views
+

@@ -20,10 +20,48 @@ enum Settings {
     static let staleChoicesHours = [12, 24, 48, 72]
     static let defaultStaleHours = 24
 
+    /// What to do with tabs that were running Claude when Dork last quit.
+    enum RestoreSessions: String, CaseIterable {
+        case off, ready, automatic
+        static let `default`: RestoreSessions = .ready
+        var title: String {
+            switch self {
+            case .off: "Off"
+            case .ready: "Ready to resume (press Return)"
+            case .automatic: "Resume automatically"
+            }
+        }
+    }
+
+    /// Memory limit for all Claude sessions together before Dork warns, in GB.
+    static let memoryLimitChoicesGB = [2, 4, 6, 8, 10, 12, 16]
+    static let defaultMemoryLimitGB = 6
+
     private enum Key {
         static let scrollback = "scrollbackLimitMB"
         static let staleHours = "staleAfterHours"
         static let deepFileSearch = "deepFileSearch"
+        static let restoreSessions = "restoreClaudeSessions"
+        static let memoryGuardrail = "memoryGuardrailEnabled"
+        static let memoryLimitGB = "memoryLimitGB"
+    }
+
+    static var restoreSessions: RestoreSessions {
+        get { UserDefaults.standard.string(forKey: Key.restoreSessions).flatMap(RestoreSessions.init(rawValue:)) ?? .default }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.restoreSessions) }
+    }
+
+    static var memoryGuardrailEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: Key.memoryGuardrail) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Key.memoryGuardrail) }
+    }
+
+    static var memoryLimitGB: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: Key.memoryLimitGB)
+            return memoryLimitChoicesGB.contains(value) ? value : defaultMemoryLimitGB
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.memoryLimitGB) }
     }
 
     /// Files search: off = only the folder itself, on = every folder inside it too.

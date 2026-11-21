@@ -12,12 +12,16 @@ final class Tab {
     /// while the tab is not in front. Cleared when the user looks at or types into it.
     var needsAttention = false
     weak var workspace: Workspace?
+    /// Text to type once the shell shows its first prompt (for example `claude --resume <id>`).
+    /// Typed then, not at launch, so it appears once at the prompt instead of echoed before the shell starts.
+    var pendingInput: String?
 
     init(cwd: String, initialInput: String? = nil) {
         id = UUID()
         self.cwd = cwd
         title = (cwd as NSString).lastPathComponent
-        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: id, initialInput: initialInput)
+        pendingInput = initialInput
+        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: id)
     }
 
     /// Short name for the tab bar: the shell's title, or the folder name.
@@ -182,7 +186,20 @@ final class WorkspaceStore {
             tab.title = title
             self?.changed(save: false)
         }
+        // The shell reports its directory at its first prompt: that is when pending input is typed.
+        if tab.pendingInput != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak tab] in
+                MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
+            }
+        }
         surface.onPwdChange = { [weak self, weak tab] pwd in
+            // The shell reports its directory just before drawing the prompt; wait until the line
+            // editor is ready, or the terminal echoes the text once on its own.
+            if let tab, tab.pendingInput != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak tab] in
+                    MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
+                }
+            }
             guard let tab, tab.cwd != pwd else { return }
             tab.cwd = pwd
             self?.changed()
@@ -209,6 +226,14 @@ final class WorkspaceStore {
             guard let tab else { return }
             self?.close(tab)
         }
+    }
+
+    /// Types the tab's pending input as if from the keyboard; a trailing newline presses Return.
+    private static func deliverPendingInput(_ tab: Tab) {
+        guard let input = tab.pendingInput else { return }
+        tab.pendingInput = nil
+        let escaped = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\n", with: "\\r")
+        tab.surface.performBinding("text:" + escaped)
     }
 
     private func requestAttention(_ tab: Tab, title: String, body: String) {
@@ -247,6 +272,13 @@ final class WorkspaceStore {
             var folder: String
             var tabDirectories: [String]
             var activeTabIndex: Int?
+            /// Per tab (same order as `tabDirectories`): the Claude session running in it, if any.
+            var tabClaude: [SavedClaude?]?
+        }
+        struct SavedClaude: Codable {
+            var sessionID: String?
+            var configDirectory: String?
+            var directory: String
         }
         var workspaces: [SavedWorkspace]
         var activeWorkspaceID: UUID?
@@ -264,9 +296,14 @@ final class WorkspaceStore {
                 let name = item.name == "Home" && folder == NSHomeDirectory() ? Self.defaultBaseName : item.name
                 let workspace = Workspace(id: item.id, name: name, folder: folder)
                 workspaces.append(workspace)
-                for directory in item.tabDirectories {
-                    let cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
-                    let tab = Tab(cwd: cwd)
+                for (index, directory) in item.tabDirectories.enumerated() {
+                    var cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
+                    var input: String?
+                    if let claude = item.tabClaude?[safe: index] ?? nil, Settings.restoreSessions != .off {
+                        if FileManager.default.fileExists(atPath: claude.directory) { cwd = claude.directory }
+                        input = Self.resumeInput(claude)
+                    }
+                    let tab = Tab(cwd: cwd, initialInput: input)
                     tab.workspace = workspace
                     wire(tab)
                     workspace.tabs.append(tab)
@@ -279,6 +316,12 @@ final class WorkspaceStore {
         }
         if workspaces.isEmpty { addWorkspace() }
         changed(save: false)
+    }
+
+    /// "Ready to resume" types the command and waits for Return; "Resume automatically" runs it.
+    private static func resumeInput(_ claude: Saved.SavedClaude) -> String {
+        let command = AgentMonitor.resumeCommand(sessionID: claude.sessionID, configDirectory: claude.configDirectory)
+        return Settings.restoreSessions == .automatic ? command : command.trimmingCharacters(in: .newlines)
     }
 
     private func scheduleSave() {
@@ -300,7 +343,10 @@ final class WorkspaceStore {
                     name: workspace.name,
                     folder: workspace.folder,
                     tabDirectories: workspace.tabs.map(\.cwd),
-                    activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID }
+                    activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID },
+                    tabClaude: workspace.tabs.map { tab in
+                        tab.agentSession.map { Saved.SavedClaude(sessionID: $0.sessionID, configDirectory: $0.configDirectory, directory: $0.directory) }
+                    }
                 )
             },
             activeWorkspaceID: activeWorkspaceID
@@ -314,4 +360,8 @@ final class WorkspaceStore {
             NSLog("Dork: could not save workspaces: \(error.localizedDescription)")
         }
     }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }

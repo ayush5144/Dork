@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WorkspaceStore.shared.restore()
         AgentMonitor.shared.start()
         openTabFromCommandLine()
+        #if DEBUG
+        ViewDump.run()
+        #endif
 
         let controller = MainWindowController()
         controller.showWindow(nil)

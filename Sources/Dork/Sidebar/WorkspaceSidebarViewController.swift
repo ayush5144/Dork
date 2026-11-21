@@ -338,6 +338,11 @@ final class MemoryMeterView: NSView {
         let count = monitor.sessions.count
         detail.stringValue = count == 0 ? "None running" : "\(count) running" + (stale > 0 ? " · \(Format.memory(stale)) stale" : "")
         detail.textColor = stale > 0 ? Theme.working : Theme.faint
+        if monitor.isOverMemoryLimit {
+            detail.stringValue = "Over your \(Settings.memoryLimitGB) GB limit · \(count) running"
+            detail.textColor = Theme.needsYou
+        }
+        total.textColor = monitor.isOverMemoryLimit ? Theme.needsYou : Theme.text
         needsDisplay = true
     }
 

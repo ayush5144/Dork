@@ -1,0 +1,33 @@
+# Checklist
+
+> The code is always the source of truth. This file is only a reference for developers; if it disagrees with the code, follow the code.
+
+Work in this order. Each item ships on its own (build, docs, commit, push, install).
+
+## Next
+
+- [x] **Settings window with sections** (General, Terminal, Agents) to hold the settings below.
+- [x] **Bring Claude sessions back after a restart** (setting).
+  - Off / Ready to resume (default) / Resume automatically.
+  - "Ready to resume" types `claude --resume <id>` into the restored tab; you press Return. Restarting every session at launch would load them all into memory at once, which the memory guardrail exists to prevent.
+  - Uses the session's own account (`CLAUDE_CONFIG_DIR`) and folder.
+- [x] **Memory guardrail** (setting: on/off and a limit, default 6 GB).
+  - When all Claude sessions together pass the limit: one macOS notification and a banner in Agents with Close stale. Once per crossing, not repeatedly.
+- [ ] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
+- [ ] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
+- [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
+- [ ] **Font and theme settings**: font family and size, a few built-in themes (Dork dark first).
+- [ ] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
+- [ ] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:
+  - A `claude` shim in `~/.dork/bin`, first on `PATH` in Dork shells, starts the real Claude with an extra `--settings` file holding Dork's hooks. The user's own Claude settings are never edited.
+  - Hooks (Notification, PermissionRequest, Stop, UserPromptSubmit, SessionStart) send one JSON line to Dork over `~/.dork/agent.sock` (`0600`).
+  - Works with the user's `claude` shell function because it ends in `command claude`. zsh puts `~/.local/bin` first after `.zshrc`, so Dork re-adds its shim first at the first prompt (zsh only).
+
+## Later
+
+- [ ] Automated tests (search, transcripts, saved workspaces) and a GitHub build check.
+- [ ] Instruments baseline over a day of use.
+
+## Done
+
+See [roadmap.md](roadmap.md) for milestones 0–4 and the UI work since.

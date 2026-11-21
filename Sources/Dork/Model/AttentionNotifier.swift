@@ -34,6 +34,20 @@ enum AttentionNotifier {
         }
     }
 
+    /// The memory guardrail's notification. Clicking it opens Agents.
+    static func notifyMemory(title: String, body: String) {
+        guard available else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.userInfo = ["action": "agents"]
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "dork.memory", content: content, trigger: nil)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { UNUserNotificationCenter.current().add(request) }
+        }
+    }
+
     nonisolated private static func makeRequest(tabID: String, title: String, subtitle: String, body: String) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -46,10 +60,13 @@ enum AttentionNotifier {
 
     private final class Delegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
         func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-            let tabID = (response.notification.request.content.userInfo["tab"] as? String).flatMap(UUID.init(uuidString:))
+            let info = response.notification.request.content.userInfo
+            let tabID = (info["tab"] as? String).flatMap(UUID.init(uuidString:))
+            let opensAgents = info["action"] as? String == "agents"
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     NSApp.activate()
+                    if opensAgents { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
                     if let tabID, let tab = WorkspaceStore.shared.tab(id: tabID) { WorkspaceStore.shared.select(tab) }
                 }
             }

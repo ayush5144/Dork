@@ -10,6 +10,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - `docs/performance.md`: rules and budget. A change that breaks them does not ship.
 - `docs/security.md`: never log keystrokes or terminal content; `~/.dork` is `0700`, its files `0600`; no TCP listeners; shells get a clean environment
 - `docs/roadmap.md`: milestones and current status
+- `docs/checklist.md`: the work queue, in order; tick items as they ship
 
 ## Commands
 
@@ -17,6 +18,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - Build: `swift build`
 - Run: `swift run Dork`
 - App: `scripts/build-app.sh` (add `--install` to copy to /Applications)
+- Check layout without screen access (debug builds only): `swift run Dork --dump-views /tmp/dork.png` saves the window as an image after 4 s; combine with `--run "<command>"`
 - Ghostty submodule: `git submodule update --init`; update steps in `docs/setup.md`
 
 ## Structure

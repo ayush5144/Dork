@@ -89,7 +89,11 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         total.stringValue = Format.memory(monitor.totalMemory)
         subtitle.stringValue = sessions.isEmpty
             ? "No Claude sessions running"
-            : "across \(sessions.count) Claude session\(sessions.count == 1 ? "" : "s") · stale after \(Settings.staleAfterHours)h idle"
+            : monitor.isOverMemoryLimit
+                ? "Over your \(Settings.memoryLimitGB) GB limit · \(sessions.count) session\(sessions.count == 1 ? "" : "s")"
+                : "across \(sessions.count) Claude session\(sessions.count == 1 ? "" : "s") · stale after \(Settings.staleAfterHours)h idle"
+        subtitle.textColor = monitor.isOverMemoryLimit ? Theme.needsYou : Theme.faint
+        total.textColor = monitor.isOverMemoryLimit ? Theme.needsYou : Theme.text
         closeStaleButton.title = stale.isEmpty ? "No stale sessions" : "Close \(stale.count) stale · frees \(Format.memory(stale.reduce(0) { $0 + $1.memory }))"
         closeStaleButton.isEnabled = !stale.isEmpty
 

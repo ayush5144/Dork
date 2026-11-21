@@ -65,6 +65,7 @@ final class AgentMonitor: NSObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     AgentMonitor.shared.sessions = found
+                    AgentMonitor.shared.checkMemoryLimit()
                     NotificationCenter.default.post(name: AgentMonitor.didUpdate, object: nil)
                 }
             }
@@ -72,6 +73,28 @@ final class AgentMonitor: NSObject {
     }
 
     func session(forTab id: UUID) -> AgentSession? { sessions.first { $0.tabID == id } }
+
+    // MARK: Memory guardrail
+
+    /// True while all Claude sessions together are over the limit in Settings.
+    private(set) var isOverMemoryLimit = false
+    var memoryLimit: UInt64 { UInt64(Settings.memoryLimitGB) * 1_073_741_824 }
+
+    /// Notifies once when usage crosses the limit; again only after it has dropped below 90% of it.
+    fileprivate func checkMemoryLimit() {
+        guard Settings.memoryGuardrailEnabled else { isOverMemoryLimit = false; return }
+        let total = totalMemory
+        if !isOverMemoryLimit, total > memoryLimit {
+            isOverMemoryLimit = true
+            let stale = staleSessions
+            let body = stale.isEmpty
+                ? "\(sessions.count) sessions are running. Open Agents to see which ones use the most."
+                : "\(stale.count) stale session\(stale.count == 1 ? "" : "s") could free \(Format.memory(stale.reduce(0) { $0 + $1.memory })). Open Agents to close them."
+            AttentionNotifier.notifyMemory(title: "Claude sessions are using \(Format.memory(total))", body: body)
+        } else if isOverMemoryLimit, Double(total) < Double(memoryLimit) * 0.9 {
+            isOverMemoryLimit = false
+        }
+    }
 
     var totalMemory: UInt64 { sessions.reduce(0) { $0 + $1.memory } }
     var staleSessions: [AgentSession] { sessions.filter(isStale) }
