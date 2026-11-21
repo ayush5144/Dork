@@ -66,3 +66,9 @@
 - Switching workspaces resets the panel to that workspace's folder (by workspace, not folder)
 - architecture.md: Files section rewritten
 
+## 2026-11-21 — Files panel follows the terminal
+
+- FilesPanelViewController: follows the active tab's directory on cd, tab switch and workspace switch; manual browsing sticks; cd during a search is deferred; folders outside the workspace are allowed when following
+- FolderWatcher now watches the folder the panel is in
+- architecture.md: Files section updated
+

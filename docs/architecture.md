@@ -22,10 +22,12 @@ All three panes are plain split-view panes that draw their own backgrounds. The 
 - **Center:** the active workspace's name and folder in the title-bar strip, then the tab bar, then the active tab's terminal. Tabs are as wide as the sidebar minus a little and shrink to 150 pt; past that they keep their width and the row scrolls sideways (trackpad or mouse wheel), keeping the active tab in view, with + pinned at the right. Edges fade where tabs are scrolled out of view. The active tab has an accent line along its top. Claude tabs show ✻ and a state dot. Middle-click or × closes a tab. A workspace with no tabs shows an empty state with New Tab.
 - **Title bar:** a sidebar toggle after the traffic lights and a right-panel toggle at the far right. They are title-bar accessories, so they stay clickable when the panels are hidden.
 - **Right panel:** Files, Find, Agents, History, and × to close the panel.
-- **Files** works like stepping into a worktree. The panel is always *in* one folder, starting at the workspace folder:
-  - Double-click a folder (or Return / ⌘↓) to go into it; the path bar `‹ ~ › dev › dork` shows where you are. Click any part of the path, ‹, or ⌘↑ to go back up. Never above the workspace folder.
+- **Files** works like stepping into a worktree. The panel is always *in* one folder, and it **follows the terminal** (terminal → Files only):
+  - A `cd` in the active tab, switching tabs, or switching workspaces moves the panel to that tab's folder (new tabs start in the workspace folder). The shell reports its directory after every `cd` through shell integration.
+  - Browsing in Files yourself sticks until the next `cd` or tab/workspace switch. A `cd` during a search waits until the search is cleared.
+  - Following a `cd` outside the workspace folder goes there too; the path bar then starts at `~` or `/`.
+  - Double-click a folder (or Return / ⌘↓) to go into it; the path bar `‹ ~ › dev › dork` shows where you are. Click any part of the path, ‹, or ⌘↑ to go back up, no higher than the start of the path bar (the workspace folder, or `~` / `/` after following the terminal outside it).
   - The disclosure arrow still expands a folder in place without moving.
-  - Switching workspaces always returns the panel to that workspace's folder and clears the search, even when workspaces share a folder.
   - The search box (⌘P) always searches the folder you are in. **Deep off (default):** only its own contents, instantly. **Deep on** (toggle next to the box, remembered): also every subfolder, grouped "In this folder" (read directly) and "In subfolders" (best first, up to 300, listed with ripgrep, skipping .git, node_modules, build folders, Library and Trash; FileManager is the fallback). Matches replace the list while searching; double-clicking a matching folder goes into it and clears the search.
   - Moving around in Files never changes the terminal's directory; "Open New Tab Here" does that on purpose.
 - **Lists never scroll sideways.** Rows are as wide as their panel and long names truncate. Every section fills the same container and scrolls inside it, so switching sections never changes the panel width.

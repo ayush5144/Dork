@@ -3,8 +3,9 @@ import CoreServices
 
 /// Folder browser for the active workspace, live through FSEvents, with a name search on top.
 ///
-/// The panel is always "in" one folder, like stepping into a worktree. Double-click a folder
-/// (or ⌘↓ / Return) to go into it; the path bar (`~ › dev › dork`) and ← go back up (or ⌘↑).
+/// The panel is always "in" one folder, like stepping into a worktree, and follows the terminal:
+/// `cd` in the active tab, or switching tab or workspace, moves it to that tab's folder.
+/// Double-click a folder (or ⌘↓ / Return) to go into it; the path bar (`~ › dev › dork`) and ‹ go back up (or ⌘↑).
 /// The search always covers the folder you are in: only its own contents, or with Deep on,
 /// every subfolder too. The disclosure arrow still expands a folder in place without moving.
 @MainActor
@@ -34,10 +35,15 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     private let outline = FilesOutlineView()
     private var statusHeight: NSLayoutConstraint?
     private var watcher: FolderWatcher?
-    /// The workspace the panel is showing. Switching workspaces always returns to its folder.
-    private var shownWorkspaceID: UUID?
+    /// Workspace, tab and directory the panel last followed. When any of them changes, it follows again.
+    private var followedKey: String?
+    /// A `cd` that happened while searching; applied when the search is cleared.
+    private var deferredFollow: URL?
+    /// Top of the path bar, and how far up manual browsing can go: the workspace folder, or home or `/`
+    /// when the terminal is outside it.
+    private var base: URL?
 
-    /// The folder the panel is in. Never above the workspace folder.
+    /// The folder the panel is in.
     private var root: Node?
     private var query = ""
     /// Matches, and in deep search the section headings between them.
@@ -65,7 +71,7 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         deepToggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         styleDeepToggle()
 
-        pathBar.onNavigate = { [weak self] url in self?.go(to: url, keepSearch: true) }
+        pathBar.onNavigate = { [weak self] url in self?.go(to: url, keepSearch: true, manual: true) }
 
         PanelStyle.style(outline)
         outline.outlineTableColumn = outline.tableColumns.first
@@ -111,19 +117,20 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             scroll.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
         ])
         view = rootView
-        NotificationCenter.default.addObserver(self, selector: #selector(workspaceChanged), name: WorkspaceStore.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: WorkspaceStore.didChange, object: nil)
     }
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        workspaceChanged()
+        followedKey = nil
+        storeChanged()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
         // Not visible: stop watching the disk.
         watcher = nil
-        shownWorkspaceID = nil
+        followedKey = nil
     }
 
     func focusPrimaryControl() {}
@@ -143,43 +150,68 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         WorkspaceStore.shared.activeWorkspace.map { URL(fileURLWithPath: $0.folder).standardizedFileURL }
     }
 
-    /// Switching workspaces (or the panel reappearing) moves the panel to that workspace's folder,
-    /// even when two workspaces share a folder. Other store changes (titles, tabs) leave it alone.
-    @objc private func workspaceChanged() {
-        guard view.window != nil, let workspace = WorkspaceStore.shared.activeWorkspace, let folder = workspaceFolder else { return }
-        guard workspace.id != shownWorkspaceID || watcher == nil else { return }
-        shownWorkspaceID = workspace.id
-        watcher = FolderWatcher(path: folder.path) { [weak self] paths in self?.filesChanged(paths) }
-        go(to: folder, keepSearch: false)
+    /// The panel follows the terminal in front of you (terminal → Files, never the other way):
+    /// a `cd` in the active tab, switching tabs, or switching workspaces moves it to that tab's folder.
+    /// Browsing in Files yourself sticks until the next one of those. A `cd` while searching waits
+    /// until the search is cleared.
+    @objc private func storeChanged() {
+        guard view.window != nil, let workspace = WorkspaceStore.shared.activeWorkspace else { return }
+        let tab = workspace.activeTab
+        let folder = tab?.cwd ?? workspace.folder
+        let key = "\(workspace.id)|\(tab?.id.uuidString ?? "-")|\(folder)"
+        guard key != followedKey || root == nil else { return }
+        let sameTab = followedKey.map { $0.hasPrefix("\(workspace.id)|\(tab?.id.uuidString ?? "-")|") } ?? false
+        followedKey = key
+        let target = URL(fileURLWithPath: folder)
+        if isSearching, sameTab {
+            deferredFollow = target
+            return
+        }
+        go(to: target, keepSearch: false, manual: false)
     }
 
     // MARK: Navigation
 
     /// Moves the panel into `folder`. The search follows: it now covers this folder.
-    private func go(to folder: URL, keepSearch: Bool) {
-        guard let base = workspaceFolder else { return }
-        let target = folder.standardizedFileURL
-        // Never above the workspace folder.
-        let inside = target.path == base.path || target.path.hasPrefix(base.path == "/" ? "/" : base.path + "/")
-        root = Node(url: inside ? target : base, isDirectory: true)
+    /// - Parameter manual: browsing in Files. It stays within the current path bar; following the
+    ///   terminal can go anywhere and resets the path bar's top.
+    private func go(to folder: URL, keepSearch: Bool, manual: Bool) {
+        guard let workspaceFolder else { return }
+        var target = folder.standardizedFileURL
+        if !FileManager.default.fileExists(atPath: target.path) { target = workspaceFolder }
+        if manual, let base {
+            if !Self.isInside(target, base) { target = base }
+        } else {
+            let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL
+            base = Self.isInside(target, workspaceFolder) ? workspaceFolder : (Self.isInside(target, home) ? home : URL(fileURLWithPath: "/"))
+        }
+        root = Node(url: target, isDirectory: true)
+        deferredFollow = nil
+        if watcher?.path != target.path {
+            watcher = FolderWatcher(path: target.path) { [weak self] paths in self?.filesChanged(paths) }
+        }
         if !keepSearch, isSearching {
             searchField.stringValue = ""
             query = ""
         }
-        pathBar.show(base: base, current: root!.url)
-        searchField.placeholderString = "Search in \(displayName(root!.url))"
+        pathBar.show(base: base ?? workspaceFolder, current: target)
+        searchField.placeholderString = "Search in \(displayName(target))"
         if isSearching { runSearch() } else { results = []; searchStatus = ""; outline.reloadData(); updateStatus() }
         outline.scrollRowToVisible(0)
     }
 
+    private static func isInside(_ url: URL, _ folder: URL) -> Bool {
+        url.path == folder.path || url.path.hasPrefix(folder.path == "/" ? "/" : folder.path + "/")
+    }
+
     private func goUp() {
-        guard let current = root?.url, let base = workspaceFolder, current.path != base.path else { return }
-        go(to: current.deletingLastPathComponent(), keepSearch: true)
+        guard let current = root?.url, let base, current.path != base.path else { return }
+        go(to: current.deletingLastPathComponent(), keepSearch: true, manual: true)
     }
 
     private func enterSelected() {
         guard let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
-        if node.isDirectory { go(to: node.url, keepSearch: false) } else { NSWorkspace.shared.open(node.url) }
+        if node.isDirectory { go(to: node.url, keepSearch: false, manual: true) } else { NSWorkspace.shared.open(node.url) }
     }
 
     private func displayName(_ url: URL) -> String {
@@ -224,6 +256,11 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         search?.cancel()
         search = nil
         results = []
+        // Search cleared after a `cd` happened during it: catch up with the terminal now.
+        if !isSearching, let pending = deferredFollow {
+            go(to: pending, keepSearch: false, manual: false)
+            return
+        }
         guard isSearching, let folder = root?.url else {
             searchStatus = ""
             outline.reloadData()
@@ -301,8 +338,8 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     private func filesChanged(_ paths: [String]) {
         guard let root, !isSearching else { return }
         // The folder the panel is in was deleted: go back to the workspace folder.
-        if !FileManager.default.fileExists(atPath: root.url.path), let base = workspaceFolder {
-            go(to: base, keepSearch: false)
+        if !FileManager.default.fileExists(atPath: root.url.path), let workspaceFolder {
+            go(to: workspaceFolder, keepSearch: false, manual: false)
             return
         }
         let changedFolders = Set(paths.map { ($0 as NSString).deletingLastPathComponent }).union(paths)
@@ -372,7 +409,7 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     @objc private func openClicked() {
         guard let node = targetNode else { return }
         if node.isDirectory {
-            go(to: node.url, keepSearch: false)
+            go(to: node.url, keepSearch: false, manual: true)
         } else {
             NSWorkspace.shared.open(node.url)
         }
@@ -695,9 +732,11 @@ enum Tools {
 final class FolderWatcher {
     nonisolated(unsafe) private var stream: FSEventStreamRef?
     private let handler: ([String]) -> Void
+    let path: String
 
     init(path: String, handler: @escaping ([String]) -> Void) {
         self.handler = handler
+        self.path = path
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
