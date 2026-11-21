@@ -139,7 +139,7 @@ final class WorkspaceStore {
         if activeWorkspaceID == workspace.id {
             activeWorkspaceID = workspaces.indices.contains(index) ? workspaces[index].id : workspaces.last?.id
         }
-        if workspaces.isEmpty { addWorkspace() }
+        // Closing the last workspace leaves none; the window shows "No workspaces" until ⌘N or ⌘T.
         changed()
     }
 
@@ -170,7 +170,11 @@ final class WorkspaceStore {
 
     @discardableResult
     func addTab(to workspace: Workspace? = nil, cwd: String? = nil, initialInput: String? = nil) -> Tab? {
-        guard let workspace = workspace ?? activeWorkspace else { return nil }
+        // No workspace left (all closed): ⌘T starts a new one.
+        guard let workspace = workspace ?? activeWorkspace else {
+            let created = addWorkspace(openTab: false)
+            return addTab(to: created, cwd: cwd, initialInput: initialInput)
+        }
         let directory = cwd ?? workspace.activeTab?.cwd ?? workspace.folder
         let tab = Tab(cwd: directory, initialInput: initialInput)
         tab.workspace = workspace

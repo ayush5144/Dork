@@ -146,15 +146,19 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         }
     }
 
+    /// Like cmux: closing a workspace always asks, since it closes all of its tabs at once.
     func requestClose(_ workspace: Workspace) {
-        let busy = workspace.tabs.filter { $0.needsConfirmBeforeClosing }
-        guard !busy.isEmpty, let window = view.window else {
+        guard let window = view.window, !workspace.tabs.isEmpty else {
             WorkspaceStore.shared.close(workspace)
             return
         }
+        let count = workspace.tabs.count
+        let busy = workspace.tabs.filter { $0.needsConfirmBeforeClosing }.count
         let alert = NSAlert()
         alert.messageText = "Close “\(workspace.displayName)”?"
-        alert.informativeText = "\(busy.count) tab\(busy.count == 1 ? " has" : "s have") a running process. Closing the workspace ends \(busy.count == 1 ? "it" : "them"). Claude conversations stay saved."
+        var text = count == 1 ? "Its tab will close." : "Its \(count) tabs will close."
+        if busy > 0 { text += busy == 1 ? " One is running something, which will end." : " \(busy) are running something, which will end." }
+        alert.informativeText = text + " Claude conversations stay saved."
         alert.addButton(withTitle: "Close Workspace")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in

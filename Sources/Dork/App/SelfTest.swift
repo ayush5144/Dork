@@ -4,7 +4,7 @@ import AppKit
 /// Developer tool, debug builds only: `swift run Dork --self-test <close|organize> out.txt` drives real
 /// actions through a set of scenarios and writes what happened, one line each, ending with PASS or FAIL.
 ///
-/// - close: closing tabs and workspaces, and when Dork asks first.
+/// - close: closing tabs and workspaces (including the last one), and when Dork asks first.
 /// - organize: renaming tabs (and that names are saved), reordering tabs and workspaces.
 @MainActor
 enum SelfTest {
@@ -63,6 +63,33 @@ enum SelfTest {
             split()?.closeTab(nil)
             check("4 close last tab of second workspace", sheet() == nil && store.workspaces.count == 1,
                   "question shown: \(sheet() != nil), workspaces: \(store.workspaces.count)")
+        }
+        func confirm() {
+            if let sheet = sheet(), let window = sheet.sheetParent { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        }
+        // 5. Closing a workspace with two idle tabs asks (like cmux) and then closes it.
+        at(14.5) {
+            let second = store.addWorkspace()
+            store.addTab(to: second)
+        }
+        at(18.5) {
+            guard let second = store.activeWorkspace else { return }
+            split()?.requestClose(second)
+            let asked = sheet() != nil
+            confirm()
+            check("5 close workspace with 2 tabs", asked && store.workspaces.count == 1,
+                  "question shown: \(asked), workspaces after confirming: \(store.workspaces.count)")
+        }
+        // 6. Closing the only workspace asks, leaves none, and ⌘T starts a new one.
+        at(19.0) {
+            guard let only = store.activeWorkspace else { return }
+            split()?.requestClose(only)
+            let asked = sheet() != nil
+            confirm()
+            let none = store.workspaces.isEmpty
+            split()?.newTab(nil)
+            check("6 close only workspace, then ⌘T", asked && none && store.workspaces.count == 1 && store.activeWorkspace?.tabs.count == 1,
+                  "question shown: \(asked), none left: \(none), after ⌘T: \(store.workspaces.count) workspace, \(store.activeWorkspace?.tabs.count ?? 0) tab")
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0) // skip the quit question: this is a test run

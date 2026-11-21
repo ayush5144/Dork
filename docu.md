@@ -163,3 +163,12 @@
 ## 2026-11-21 — Rounded memory bar fills
 
 - MemoryMeterView: fills are pills, both ends round (Claude bar clipped as one shape across active and stale)
+
+## 2026-11-21 — Closing workspaces asks first; last workspace really closes; header back
+
+- MainSplitViewController.requestClose: always confirms, with tab and busy counts
+- WorkspaceStore: closing the last workspace no longer recreates one; addTab with no workspace creates one
+- TerminalArea: "No workspaces" empty state; sidebar: WORKSPACES header restored
+- SelfTest close: scenarios 5 (two-tab workspace) and 6 (only workspace, then ⌘T)
+- architecture.md (title bar, sidebar) updated
+

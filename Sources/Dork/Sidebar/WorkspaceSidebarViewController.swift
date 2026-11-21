@@ -64,13 +64,16 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         meter.onClickSystem = { NSApp.sendAction(#selector(MainSplitViewController.showAllApps(_:)), to: nil, from: nil) }
         meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
-        for view in [scroll, fade, frost] as [NSView] {
+        let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
+        for view in [header, scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            // No header: the cards start right under the title bar, like cmux. New Workspace is the + in the title bar.
-            scroll.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
+            // "WORKSPACES" heads the list; New Workspace is the + in the title bar.
+            header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),

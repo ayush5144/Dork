@@ -9,6 +9,9 @@ final class TerminalAreaViewController: NSViewController {
     private let workspaceTitle = Theme.label("", size: 12.5)
     private let container = NSView()
     private let emptyState = NSStackView()
+    private let emptyMessage = Theme.label("No tabs in this workspace", size: 14, weight: .medium, color: Theme.muted)
+    private let emptyHint = Theme.label("Press ⌘T to open a new tab", size: 12, color: Theme.faint)
+    private var emptyButton: NSButton?
     private var shownTabID: UUID?
     private let searchBar = TerminalSearchBar()
     private var searchTotal: Int?
@@ -23,10 +26,11 @@ final class TerminalAreaViewController: NSViewController {
         tabBar.onCloseOthers = { [weak self] tab in self?.closeOthers(than: tab) }
         tabBar.onMove = { tab, index in WorkspaceStore.shared.moveTab(tab, to: index) }
 
-        let message = Theme.label("No tabs in this workspace", size: 14, weight: .medium, color: Theme.muted)
-        let hint = Theme.label("Press ⌘T to open a new tab", size: 12, color: Theme.faint)
+        let message = emptyMessage
+        let hint = emptyHint
         let button = NSButton(title: "New Tab", target: self, action: #selector(newTab))
         button.bezelStyle = .push
+        emptyButton = button
         emptyState.orientation = .vertical
         emptyState.spacing = 8
         for view in [message, hint, button] { emptyState.addArrangedSubview(view) }
@@ -76,6 +80,10 @@ final class TerminalAreaViewController: NSViewController {
     @objc private func refreshTabBar() {
         let workspace = WorkspaceStore.shared.activeWorkspace
         tabBar.update(tabs: workspace?.tabs ?? [], activeID: workspace?.activeTab?.id)
+        if workspace == nil {
+            workspaceTitle.stringValue = ""
+            view.window?.title = "Dork"
+        }
         if let workspace {
             let title = NSMutableAttributedString(string: workspace.displayName, attributes: [.font: Theme.font(12.5, .semibold), .foregroundColor: Theme.text])
             title.append(NSAttributedString(string: "   \(Format.path(workspace.folder))", attributes: [.font: Theme.mono(11), .foregroundColor: Theme.faint]))
@@ -97,6 +105,11 @@ final class TerminalAreaViewController: NSViewController {
             surface.setShown(tab.id == active?.id)
         }
         emptyState.isHidden = active != nil
+        // Two empty states: a workspace with no tabs, or no workspaces at all.
+        let noWorkspaces = store.workspaces.isEmpty
+        emptyMessage.stringValue = noWorkspaces ? "No workspaces" : "No tabs in this workspace"
+        emptyHint.stringValue = noWorkspaces ? "Press ⌘N for a new workspace" : "Press ⌘T to open a new tab"
+        emptyButton?.title = noWorkspaces ? "New Workspace" : "New Tab"
         if active?.id != shownTabID {
             // Search belongs to one terminal: switching tabs ends it.
             if !searchBar.isHidden, let previous = shownTabID.flatMap(store.tab(id:)) { previous.surface.performBinding("end_search") }
@@ -172,6 +185,7 @@ final class TerminalAreaViewController: NSViewController {
         view.window?.makeFirstResponder(surface)
     }
 
+    /// New Tab, or New Workspace when there are none (addTab creates one).
     @objc private func newTab() { WorkspaceStore.shared.addTab() }
 
     /// Names a tab. Leaving the name empty goes back to the title the shell sets.
