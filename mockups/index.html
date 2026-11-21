@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dork — layout mockup</title>
+<style>
+  :root {
+    --bg: #15161c;
+    --panel: #1a1b22;
+    --panel-2: #1f2029;
+    --border: #2a2c37;
+    --text: #d8dae3;
+    --muted: #868ba0;
+    --faint: #5b6074;
+    --accent: #8ea4ff;
+    --accent-bg: rgba(142, 164, 255, .14);
+    --working: #f2b84b;
+    --needs: #ff7a6b;
+    --idle: #6f7489;
+    --ok: #6fcf97;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0c0d10; color: var(--text); font: 13px/1.4 var(--ui); }
+  body { display: grid; place-items: center; padding: 18px; }
+
+  .window {
+    width: 100%; height: 100%; max-width: 1600px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+    display: grid; grid-template-rows: 40px 1fr; overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0,0,0,.5);
+  }
+
+  /* ---------- title bar ---------- */
+  .titlebar { display: grid; grid-template-columns: var(--sb-w, 264px) 1fr var(--rp-w, 320px); align-items: center; border-bottom: 1px solid var(--border); background: var(--panel); user-select: none; }
+  .titlebar .left { display: flex; align-items: center; gap: 14px; padding: 0 14px; height: 100%; }
+  .lights { display: flex; gap: 8px; }
+  .lights span { width: 12px; height: 12px; border-radius: 50%; }
+  .lights span:nth-child(1) { background: #ff5f57; } .lights span:nth-child(2) { background: #febc2e; } .lights span:nth-child(3) { background: #28c840; }
+  .icon-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 6px; border-radius: 6px; font: 13px var(--ui); display: inline-flex; align-items: center; gap: 4px; }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+  .icon-btn.on { color: var(--accent); }
+  .titlebar .center { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; height: 100%; }
+  .titlebar .ws-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .titlebar .ws-title small { color: var(--muted); font-weight: 400; font-family: var(--mono); font-size: 12px; }
+  .palette-hint { color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+  .palette-hint:hover { color: var(--text); border-color: #3a3d4b; }
+  .titlebar .right { display: flex; gap: 2px; padding: 0 8px; height: 100%; align-items: center; }
+  .rp-tab { background: none; border: 0; color: var(--muted); padding: 5px 10px; border-radius: 6px; cursor: pointer; font: 13px var(--ui); position: relative; }
+  .rp-tab:hover { color: var(--text); }
+  .rp-tab.active { background: var(--panel-2); color: var(--text); }
+  .badge { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--needs); color: #1a0d0b; font-size: 10px; font-weight: 700; margin-left: 4px; text-align: center; }
+
+  /* ---------- body grid ---------- */
+  .body { display: grid; grid-template-columns: var(--sb-w, 264px) 1fr var(--rp-w, 320px); min-height: 0; }
+  .window.no-sb { --sb-w: 0px; }
+  .window.no-rp { --rp-w: 0px; }
+  .window.no-sb .sidebar, .window.no-sb .titlebar .left > :not(.lights):not(#toggleSb) { display: none; }
+  .window.no-sb .titlebar { grid-template-columns: auto 1fr var(--rp-w, 320px); }
+  .window.no-rp .rpanel, .window.no-rp .titlebar .right { display: none; }
+
+  /* ---------- sidebar ---------- */
+  .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .sb-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px 6px; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .ws-list { flex: 1; overflow: auto; padding: 0 8px; }
+  .ws { padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; border: 1px solid transparent; }
+  .ws:hover { background: var(--panel-2); }
+  .ws.active { background: var(--accent-bg); border-color: rgba(142,164,255,.35); }
+  .ws-name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .ws-name .kbd { margin-left: auto; color: var(--faint); font: 11px var(--mono); }
+  .ws-meta { color: var(--muted); font-size: 12px; margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .ws-path { color: var(--faint); font: 11px var(--mono); margin-top: 2px; }
+  .ports { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+  .ports a { color: var(--accent); font: 11px var(--mono); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+  .dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+  .dot.needs { background: var(--needs); box-shadow: 0 0 0 0 rgba(255,122,107,.6); animation: ring 1.6s infinite; }
+  .dot.idle { background: var(--idle); }
+  .dot.ended { background: transparent; border: 1px solid var(--faint); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(255,122,107,.55); } 70% { box-shadow: 0 0 0 7px rgba(255,122,107,0); } 100% { box-shadow: 0 0 0 0 rgba(255,122,107,0); } }
+  .state-needs { color: var(--needs); } .state-working { color: var(--working); }
+
+  .meter { border-top: 1px solid var(--border); padding: 12px 14px; cursor: pointer; }
+  .meter:hover { background: var(--panel-2); }
+  .meter-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .meter-row b { color: var(--text); font-weight: 600; }
+  .bar { height: 6px; background: #262834; border-radius: 3px; overflow: hidden; margin: 7px 0 5px; display: flex; }
+  .bar span { height: 100%; transition: width .4s ease; }
+  .meter small { color: var(--faint); font-size: 11px; }
+  .meter .warn { color: var(--working); }
+
+  /* ---------- center ---------- */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .tabs { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--panel); height: 38px; overflow-x: auto; }
+  .tab { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-right: 1px solid var(--border); cursor: pointer; color: var(--muted); white-space: nowrap; min-width: 140px; max-width: 240px; position: relative; }
+  .tab:hover { color: var(--text); background: var(--panel-2); }
+  .tab.active { color: var(--text); background: var(--bg); }
+  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+  .tab .t-title { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .tab .x { opacity: 0; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 4px; padding: 0 4px; font-size: 14px; }
+  .tab:hover .x, .tab.active .x { opacity: 1; }
+  .tab .x:hover { background: #2d2f3b; color: var(--text); }
+  .star { color: #e08a5f; font-size: 14px; }
+  .new-tab { border: 0; background: none; color: var(--muted); padding: 0 14px; cursor: pointer; font-size: 18px; }
+  .new-tab:hover { color: var(--text); }
+  .tabs-tools { margin-left: auto; display: flex; align-items: center; padding-right: 8px; gap: 2px; }
+
+  .term { flex: 1; overflow: auto; padding: 16px 22px 8px; font: 13px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .term .muted { color: var(--muted); } .term .faint { color: var(--faint); }
+  .term .acc { color: var(--accent); } .term .ok { color: var(--ok); } .term .warn { color: var(--working); } .term .bad { color: var(--needs); }
+  .term b { color: #fff; }
+  .term .perm { border: 1px solid var(--needs); border-radius: 8px; padding: 10px 14px; margin: 8px 0; display: block; white-space: normal; }
+  .term .perm .opts { display: flex; gap: 8px; margin-top: 8px; }
+  .term .perm button { font: 12px var(--mono); background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .term .perm button:hover { border-color: var(--accent); }
+  .ended-card { border: 1px dashed var(--border); border-radius: 10px; padding: 18px; margin-top: 10px; font-family: var(--ui); white-space: normal; max-width: 520px; }
+  .ended-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .ended-card p { margin: 0 0 12px; color: var(--muted); }
+  .btn { font: 12px var(--ui); background: var(--accent); color: #0f1220; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-weight: 600; }
+  .btn.ghost { background: none; color: var(--text); border: 1px solid var(--border); font-weight: 500; }
+  .btn.ghost:hover { border-color: #3d4050; }
+  .btn.danger { background: none; color: var(--needs); border: 1px solid rgba(255,122,107,.4); font-weight: 500; }
+  .btn.danger:hover { background: rgba(255,122,107,.1); }
+
+  .prompt-row { display: flex; align-items: center; gap: 8px; padding: 8px 22px; border-top: 1px solid var(--border); font: 13px var(--mono); }
+  .prompt-row .p { color: var(--accent); }
+  .prompt-row input { flex: 1; background: none; border: 0; outline: none; color: var(--text); font: 13px var(--mono); caret-color: var(--accent); }
+  .statusline { padding: 6px 22px 10px; font: 12px/1.6 var(--mono); color: var(--muted); border-top: 1px solid var(--border); }
+  .statusline .y { color: var(--working); } .statusline .g { color: var(--ok); } .statusline b { color: var(--text); font-weight: 500; }
+  .ctxbar { display: inline-block; width: 120px; height: 8px; background: #262834; border-radius: 2px; vertical-align: middle; overflow: hidden; }
+  .ctxbar span { display: block; height: 100%; background: var(--ok); }
+
+  /* ---------- right panel ---------- */
+  .rpanel { background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .rp-body { flex: 1; overflow: auto; padding: 8px; }
+  .crumb { display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 4px 6px 8px; font: 12px var(--mono); }
+  .node { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+  .node:hover { background: var(--panel-2); }
+  .node.sel { background: var(--accent-bg); }
+  .node .chev { width: 12px; color: var(--faint); font-size: 10px; text-align: center; transition: transform .12s; }
+  .node .chev.open { transform: rotate(90deg); }
+  .node .ic { width: 14px; text-align: center; }
+  .node .tag { margin-left: auto; color: var(--faint); font: 10px var(--mono); }
+  .node.changed .name { color: var(--working); }
+  .search { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; color: var(--text); font: 13px var(--ui); outline: none; }
+  .search:focus { border-color: var(--accent); }
+  .find-opts { display: flex; gap: 6px; margin: 8px 0; }
+  .chip { border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 5px; padding: 2px 7px; font: 11px var(--mono); cursor: pointer; }
+  .chip.on { color: var(--accent); border-color: rgba(142,164,255,.5); }
+  .hit-file { color: var(--text); font-weight: 600; margin: 10px 4px 4px; font-size: 12px; display: flex; justify-content: space-between; }
+  .hit-file span { color: var(--faint); font-weight: 400; }
+  .hit { font: 12px var(--mono); padding: 3px 6px 3px 10px; border-radius: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hit:hover { background: var(--panel-2); color: var(--text); }
+  .hit .ln { color: var(--faint); margin-right: 8px; }
+  .hit mark { background: rgba(242,184,75,.25); color: var(--working); border-radius: 2px; }
+  .empty { color: var(--faint); padding: 18px 6px; text-align: center; }
+
+  .ag-sum { padding: 6px 4px 12px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+  .ag-sum .big { font-size: 22px; font-weight: 600; }
+  .ag-sum .big small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .ag-actions { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
+  .seg { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-left: auto; }
+  .seg button { background: none; border: 0; color: var(--muted); font: 11px var(--ui); padding: 3px 8px; cursor: pointer; }
+  .seg button.on { background: var(--panel-2); color: var(--text); }
+  .agent { padding: 10px 8px; border-radius: 8px; border: 1px solid transparent; margin-bottom: 4px; cursor: pointer; }
+  .agent:hover { background: var(--panel-2); }
+  .agent.stale { border-color: rgba(242,184,75,.25); }
+  .agent.ended { opacity: .55; }
+  .agent-top { display: flex; align-items: center; gap: 8px; }
+  .agent-top .n { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-top .m { font: 12px var(--mono); }
+  .agent-sub { color: var(--muted); font-size: 11px; margin: 3px 0 6px 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .stale-tag { color: var(--working); }
+  .membar { height: 4px; background: #262834; border-radius: 2px; overflow: hidden; margin-left: 16px; }
+  .membar span { display: block; height: 100%; border-radius: 2px; }
+  .agent-btns { display: flex; gap: 6px; margin: 8px 0 0 16px; }
+  .agent-btns .btn { padding: 3px 9px; font-size: 11px; }
+  .confirm { margin: 8px 0 0 16px; font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .confirm .agent-btns { margin-left: 0; }
+
+  /* ---------- palette ---------- */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start; justify-content: center; padding-top: 14vh; z-index: 10; }
+  .scrim.show { display: flex; }
+  .palette { width: 560px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,.6); overflow: hidden; }
+  .palette input { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 14px 16px; color: var(--text); font: 15px var(--ui); outline: none; }
+  .pal-list { max-height: 360px; overflow: auto; padding: 6px; }
+  .pal-item { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+  .pal-item.sel { background: var(--accent-bg); }
+  .pal-item small { color: var(--faint); font-family: var(--mono); }
+
+  .toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--panel-2); border: 1px solid var(--border); color: var(--text); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: all .25s; pointer-events: none; z-index: 20; font-size: 13px; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .mock-note { position: fixed; top: 4px; right: 12px; color: var(--faint); font-size: 11px; }
+  ::-webkit-scrollbar { width: 10px; height: 8px; } ::-webkit-scrollbar-thumb { background: #2b2d39; border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+</style>
+</head>
+<body>
+<div class="mock-note">Dork mockup · nothing here runs real commands · ⌘K commands · ⌘B sidebar · ⌘\ right panel</div>
+
+<div class="window" id="win">
+  <div class="titlebar">
+    <div class="left">
+      <div class="lights"><span></span><span></span><span></span></div>
+      <button class="icon-btn" id="toggleSb" title="Toggle sidebar (⌘B)">▤</button>
+      <button class="icon-btn" id="newWsBtn" title="New workspace">＋</button>
+    </div>
+    <div class="center">
+      <div class="ws-title" id="wsTitle"></div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span class="palette-hint" id="openPal">⌘K &nbsp;Search or run a command</span>
+        <button class="icon-btn" id="toggleRp" title="Toggle right panel (⌘\)">◧</button>
+      </div>
+    </div>
+    <div class="right">
+      <button class="rp-tab active" data-rp="files">Files</button>
+      <button class="rp-tab" data-rp="find">Find</button>
+      <button class="rp-tab" data-rp="agents">Agents<span class="badge" id="agBadge"></span></button>
+    </div>
+  </div>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="sb-head"><span>Workspaces</span><button class="icon-btn" id="newWsBtn2" title="New workspace">＋</button></div>
+      <div class="ws-list" id="wsList"></div>
+      <div class="meter" id="meter" title="Open the Agents panel"></div>
+    </aside>
+
+    <main class="main">
+      <div class="tabs" id="tabs"></div>
+      <div class="term" id="term"></div>
+      <div class="prompt-row" id="promptRow"><span class="p" id="promptSym">›</span><input id="cmd" autocomplete="off" spellcheck="false" placeholder="Type here and press Enter (mockup)"></div>
+      <div class="statusline" id="status"></div>
+    </main>
+
+    <aside class="rpanel">
+      <div class="rp-body" id="rpBody"></div>
+    </aside>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"><div class="palette"><input id="palIn" placeholder="Search workspaces, tabs, actions…"><div class="pal-list" id="palList"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const RAM_MB = 16384;
+const STALE_HOURS = 24;
+let uid = 100;
+
+// ---------- sample data (memory/age numbers taken from this Mac's real Claude sessions) ----------
+const claudeLines = {
+  acme: [
+    `<span class="muted">- 9:16:</span> ~/acme/renders/019-acme-launch-ad/v3.4-portrait.mp4`,
+    `<span class="muted">- 16:9:</span> ~/acme/renders/019-acme-launch-ad/v3.3-landscape.mp4`,
+    ``,
+    `Both are -14.1 LUFS with about 97-99 % of frames moving and no pause longer than 0.3 s.`,
+    ``,
+    `I looked at the key frames myself:`,
+    ``,
+    `- <b>Logo:</b> the tighter ACME-STUDIO gap matches your image.`,
+    `- <b>Opening:</b> only the JEE book, big and lit by the lamp.`,
+    `- <b>Clock:</b> "01:30 AM" now sits fully inside the display.`,
+    `- <b>End card:</b> now 3.5 s.`,
+    ``,
+    `<span class="warn">✻</span> <span class="muted">Rendering v3.5-portrait.mp4 … frame 812 / 1317</span>`,
+  ],
+  realty: [
+    `<span class="ok">✓</span> Rendered realtycard-v2-portrait.mp4 (38.2 s)`,
+    ``,
+    `<span class="muted">✻ Worked for 4m 12s · done 3:41 PM · Oct 29</span>`,
+    ``,
+    `<span class="faint">(no activity for 23 days)</span>`,
+  ],
+  insure: [
+    `Updated the voiceover timing on scenes 3-5.`,
+    ``,
+    `<span class="perm"><span class="bad">Permission needed</span> · Bash<br><code>ffmpeg -y -i scenes/03.mp4 -af loudnorm=I=-14 out/03.mp4</code>
+      <span class="opts"><button data-perm="yes">1. Yes</button><button data-perm="always">2. Yes, don't ask again</button><button data-perm="no">3. No</button></span></span>`,
+  ],
+  dork: [
+    `Set up <b>~/dev/dork</b> with mockups/index.html.`,
+    ``,
+    `<span class="acc">⏺</span> Write(mockups/index.html)`,
+    `  <span class="muted">⎿  Wrote 612 lines</span>`,
+    ``,
+    `<span class="warn">✻</span> <span class="muted">Thinking…</span>`,
+  ],
+  home1: [`<span class="muted">✻ Worked for 12s · done Nov 16</span>`, ``, `<span class="faint">(no activity for 5 days)</span>`],
+  home2: [`<span class="muted">✻ Worked for 2m 3s · done yesterday 11:58 AM</span>`],
+  home3: [`<span class="muted">✻ Worked for 48s · done Nov 19</span>`, ``, `<span class="faint">(no activity for 1.5 days)</span>`],
+};
+
+const workspaces = [
+  { id: 'w1', name: 'acme video creation', cwd: '~/acme', ports: [3002, 3003], tree: 'acme', activeTab: 't3', tabs: [
+    { id: 't1', title: 'realtycard video agent', kind: 'claude', pid: 34601, mem: 510, ageH: 23*24+13.7, idleH: 23*24, state: 'idle', ctx: 41, lines: claudeLines.realty },
+    { id: 't2', title: 'insure card video agent', kind: 'claude', pid: 97946, mem: 398, ageH: 0.15, idleH: 0, state: 'needs', ctx: 9, lines: claudeLines.insure },
+    { id: 't3', title: 'acme video creation', kind: 'claude', pid: 86803, mem: 738, ageH: 10, idleH: 0, state: 'working', ctx: 22, lines: claudeLines.acme },
+  ]},
+  { id: 'w2', name: 'dork', cwd: '~/dev/dork', ports: [], tree: 'dork', activeTab: 't4', tabs: [
+    { id: 't4', title: 'dork', kind: 'claude', pid: 88549, mem: 450, ageH: 0.3, idleH: 0, state: 'working', ctx: 6, lines: claudeLines.dork },
+    { id: 't5', title: 'zsh', kind: 'shell', lines: [`<span class="muted">Last login: Fri Nov 21 10:05 on ttys007</span>`] },
+  ]},
+  { id: 'w3', name: 'Claude Code', cwd: '~', ports: [51920, 61127], tree: 'home', activeTab: 't6', tabs: [
+    { id: 't6', title: 'claude', kind: 'claude', pid: 83888, mem: 310, ageH: 5*24+9.7, idleH: 5*24, state: 'idle', ctx: 12, lines: claudeLines.home1 },
+    { id: 't7', title: 'claude (2)', kind: 'claude', pid: 51164, mem: 255, ageH: 22.2, idleH: 21, state: 'idle', ctx: 18, lines: claudeLines.home2 },
+    { id: 't8', title: 'claude (3)', kind: 'claude', pid: 45478, mem: 254, ageH: 35.6, idleH: 35, state: 'idle', ctx: 15, lines: claudeLines.home3 },
+  ]},
+];
+
+const trees = {
+  dork: { name: 'dork', children: [
+    { name: 'Dork.xcodeproj', dir: true, children: [] },
+    { name: 'Sources', dir: true, open: true, children: [
+      { name: 'Dork', dir: true, open: true, children: [
+        { name: 'DorkApp.swift' },
+        { name: 'Sidebar', dir: true, children: [{ name: 'WorkspaceList.swift' }, { name: 'MemoryMeter.swift' }] },
+        { name: 'Terminal', dir: true, children: [{ name: 'TerminalSurface.swift' }, { name: 'TabBar.swift' }] },
+        { name: 'Agents', dir: true, children: [{ name: 'HookServer.swift' }, { name: 'SessionMonitor.swift' }] },
+        { name: 'Panels', dir: true, children: [{ name: 'FilesPanel.swift' }, { name: 'FindPanel.swift' }] },
+      ]},
+    ]},
+    { name: 'vendor', dir: true, children: [{ name: 'ghostty', dir: true, tag: 'submodule', children: [] }] },
+    { name: 'mockups', dir: true, open: true, children: [{ name: 'index.html', changed: true }] },
+    { name: 'LICENSE', tag: 'MIT' },
+    { name: 'README.md' },
+  ]},
+  acme: { name: 'acme', children: [
+    { name: 'renders', dir: true, open: true, children: [
+      { name: '019-acme-launch-ad', dir: true, open: true, children: [
+        { name: 'v3.3-landscape.mp4' }, { name: 'v3.4-portrait.mp4' }, { name: 'v3.5-portrait.mp4', changed: true, tag: 'rendering' },
+      ]},
+    ]},
+    { name: 'scenes', dir: true, children: [{ name: 'opening.html' }, { name: 'clock.html' }, { name: 'neet-screen.html' }, { name: 'end-card.html' }] },
+    { name: 'assets', dir: true, children: [{ name: 'acme-logo.svg' }, { name: 'voiceover.wav' }] },
+    { name: 'hyperframes.config.json' },
+  ]},
+  home: { name: '~', children: ['.agents','.aws','.bun','.cache','.claude','.claude-accounts','.cmux','.config','.cursor','.docker','dev','acme','Downloads'].map(n => ({ name: n, dir: true, children: [] })) },
+};
+
+const findIndex = {
+  dork: [
+    ['Sources/Dork/Agents/SessionMonitor.swift', 14, 'let staleAfter: TimeInterval = 24 * 60 * 60'],
+    ['Sources/Dork/Agents/SessionMonitor.swift', 31, 'func memoryFootprint(pid: pid_t) -> UInt64 {'],
+    ['Sources/Dork/Agents/HookServer.swift', 8, 'let socketPath = "~/.dork/agent.sock"'],
+    ['Sources/Dork/Agents/HookServer.swift', 42, 'case "Notification": session.state = .needsYou'],
+    ['Sources/Dork/Terminal/TerminalSurface.swift', 22, 'config.scrollbackLimit = 10 * 1024 * 1024 // 10 MB per tab'],
+    ['Sources/Dork/Terminal/TerminalSurface.swift', 57, 'surface.setOcclusion(hidden) // hidden tabs stop drawing'],
+    ['Sources/Dork/Sidebar/MemoryMeter.swift', 19, 'let total = sessions.map(\\.memory).reduce(0, +)'],
+    ['README.md', 1, '# Dork — a fast, native workspace for AI agents'],
+    ['LICENSE', 1, 'MIT License'],
+  ],
+  acme: [
+    ['scenes/clock.html', 12, '<div class="clock">01:30 AM</div>'],
+    ['scenes/neet-screen.html', 5, '<h1>NEET PRACTICE</h1>'],
+    ['scenes/end-card.html', 3, 'data-duration="3.5"'],
+    ['hyperframes.config.json', 4, '"loudness": -14.1'],
+  ],
+  home: [['.claude/settings.json', 3, '"model": "opus"'], ['.config/ghostty/config', 1, 'scrollback-limit = 10000000']],
+};
+
+// ---------- state ----------
+let activeWs = 'w1';
+let rpTab = 'files';
+let selectedFile = null;
+let confirmPid = null;
+let agentSort = 'memory';
+let findQ = '';
+let findCase = false;
+const ws = () => workspaces.find(w => w.id === activeWs);
+const tab = () => ws().tabs.find(t => t.id === ws().activeTab);
+const allClaude = () => workspaces.flatMap(w => w.tabs.filter(t => t.kind === 'claude').map(t => ({ ...t, ws: w })));
+const isStale = t => t.state !== 'ended' && t.idleH >= STALE_HOURS;
+const fmtMem = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB';
+const fmtAge = h => h < 1 ? Math.round(h * 60) + 'm' : h < 48 ? Math.round(h) + 'h' : Math.round(h / 24) + 'd';
+const stateLabel = { working: 'Working', needs: 'Needs you', idle: 'Idle', ended: 'Closed · saved' };
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function wsState(w) {
+  const st = w.tabs.filter(t => t.kind === 'claude').map(t => t.state);
+  return st.includes('needs') ? 'needs' : st.includes('working') ? 'working' : st.length && st.every(s => s === 'ended') ? 'ended' : 'idle';
+}
+
+// ---------- render ----------
+function render() { renderSidebar(); renderTitle(); renderTabs(); renderTerm(); renderStatus(); renderRight(); renderMeter(); }
+
+function renderSidebar() {
+  document.getElementById('wsList').innerHTML = workspaces.map((w, i) => {
+    const s = wsState(w);
+    const claude = w.tabs.filter(t => t.kind === 'claude' && t.state !== 'ended');
+    const mem = claude.reduce((a, t) => a + t.mem, 0);
+    const stale = w.tabs.filter(isStale).length;
+    return `<div class="ws ${w.id === activeWs ? 'active' : ''}" data-ws="${w.id}">
+      <div class="ws-name"><span class="dot ${s}"></span>${esc(w.name)}<span class="kbd">⌃${i + 1}</span></div>
+      <div class="ws-meta"><span class="state-${s}">${stateLabel[s]}</span>·<span>${w.tabs.length} tab${w.tabs.length > 1 ? 's' : ''}</span>${mem ? `·<span>${fmtMem(mem)}</span>` : ''}${stale ? `·<span class="stale-tag">${stale} stale</span>` : ''}</div>
+      <div class="ws-path">${esc(w.cwd)}</div>
+      ${w.ports.length ? `<div class="ports">${w.ports.map(p => `<a data-port="${p}">:${p}</a>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderTitle() {
+  document.getElementById('wsTitle').innerHTML = `<span class="dot ${wsState(ws())}"></span>${esc(ws().name)} <small>${esc(ws().cwd)}</small>`;
+}
+
+function renderTabs() {
+  const w = ws();
+  document.getElementById('tabs').innerHTML = w.tabs.map(t => `
+    <div class="tab ${t.id === w.activeTab ? 'active' : ''}" data-tab="${t.id}">
+      ${t.kind === 'claude' ? (t.state === 'ended' ? '<span class="dot ended"></span>' : `<span class="star">✻</span>`) : '<span class="muted">$</span>'}
+      <span class="t-title">${esc(t.title)}</span>
+      ${t.kind === 'claude' && t.state !== 'ended' && t.state !== 'idle' ? `<span class="dot ${t.state}"></span>` : ''}
+      <button class="x" data-close="${t.id}" title="Close tab">×</button>
+    </div>`).join('') +
+    `<button class="new-tab" id="newTab" title="New tab">＋</button>
+     <div class="tabs-tools"><button class="icon-btn" data-act="newClaude" title="New Claude tab">✻＋</button><button class="icon-btn" data-act="split" title="Split (not in mockup)">◫</button></div>`;
+}
+
+function renderTerm() {
+  const t = tab();
+  const el = document.getElementById('term');
+  const pr = document.getElementById('promptRow');
+  if (!t) { el.innerHTML = '<div class="empty">No tabs. Press ＋ to open one.</div>'; pr.style.display = 'none'; return; }
+  pr.style.display = '';
+  document.getElementById('promptSym').textContent = t.kind === 'shell' ? `${ws().cwd} %` : '›';
+  if (t.state === 'ended') {
+    el.innerHTML = `<div class="ended-card"><h3>This Claude process was closed</h3>
+      <p>It freed about <b>${fmtMem(t.freed || 0)}</b>. The conversation is still saved in ~/.claude/projects, so resuming picks up exactly where you left off with fresh, smaller memory.</p>
+      <button class="btn" data-resume="${t.id}">Resume conversation</button> <button class="btn ghost" data-close="${t.id}">Close tab</button></div>`;
+    pr.style.display = 'none';
+    return;
+  }
+  el.innerHTML = t.lines.join('\n');
+  el.scrollTop = el.scrollHeight;
+}
+
+function renderStatus() {
+  const t = tab();
+  const el = document.getElementById('status');
+  if (!t) { el.innerHTML = ''; return; }
+  if (t.kind === 'shell') {
+    el.innerHTML = `zsh · ${esc(ws().cwd)} · scrollback <b>10 MB cap</b>`;
+    return;
+  }
+  if (t.state === 'ended') { el.innerHTML = `<span class="faint">process closed · pid ${t.pid}</span>`; return; }
+  el.innerHTML = `<span class="y">●</span> <b>Opus 5.5</b> │ ${esc(ws().cwd)} │ pid ${t.pid} │ <b>${fmtMem(t.mem)}</b> │ alive ${fmtAge(t.ageH)}<br>
+    ctx <span class="ctxbar"><span style="width:${t.ctx}%"></span></span> <span class="g">${t.ctx}% used</span> · scrollback <b>10 MB cap</b>`;
+}
+
+function renderMeter() {
+  const live = allClaude().filter(t => t.state !== 'ended');
+  const total = live.reduce((a, t) => a + t.mem, 0);
+  const staleMem = live.filter(isStale).reduce((a, t) => a + t.mem, 0);
+  const pct = v => (v / RAM_MB * 100).toFixed(1) + '%';
+  document.getElementById('meter').innerHTML = `
+    <div class="meter-row"><span>Claude sessions</span><b>${fmtMem(total)} / 16 GB</b></div>
+    <div class="bar"><span style="width:${pct(total - staleMem)};background:var(--accent)"></span><span style="width:${pct(staleMem)};background:var(--working)"></span></div>
+    <small>${live.length} running${staleMem ? ` · <span class="warn">${fmtMem(staleMem)} in stale sessions</span>` : ' · nothing stale'}</small>`;
+  const needs = live.filter(t => t.state === 'needs').length;
+  const b = document.getElementById('agBadge');
+  b.textContent = needs || '';
+  b.style.display = needs ? '' : 'none';
+}
+
+function renderRight(focusFind = false) {
+  const hadFocus = document.activeElement && document.activeElement.id === 'findIn';
+  document.querySelectorAll('.rp-tab').forEach(b => b.classList.toggle('active', b.dataset.rp === rpTab));
+  const body = document.getElementById('rpBody');
+  if (rpTab === 'files') body.innerHTML = renderFiles();
+  if (rpTab === 'find') { body.innerHTML = renderFind(); const i = document.getElementById('findIn'); if (!(hadFocus || focusFind)) return; i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  if (rpTab === 'agents') body.innerHTML = renderAgents();
+}
+
+function renderFiles() {
+  const tree = trees[ws().tree];
+  const walk = (nodes, depth, path) => nodes.map(n => {
+    const p = path + '/' + n.name;
+    const row = `<div class="node ${selectedFile === p ? 'sel' : ''} ${n.changed ? 'changed' : ''}" data-node="${esc(p)}" style="padding-left:${6 + depth * 14}px">
+      <span class="chev ${n.open ? 'open' : ''}">${n.dir ? '▶' : ''}</span><span class="ic">${n.dir ? '📁' : '📄'}</span><span class="name">${esc(n.name)}</span>${n.tag ? `<span class="tag">${n.tag}</span>` : n.changed ? '<span class="tag">M</span>' : ''}</div>`;
+    return row + (n.dir && n.open && n.children ? walk(n.children, depth + 1, p) : '');
+  }).join('');
+  return `<div class="crumb">📂 ${esc(ws().cwd)}</div>` + walk(tree.children, 0, '');
+}
+
+function findNode(nodes, path, base = '') {
+  for (const n of nodes) {
+    const p = base + '/' + n.name;
+    if (p === path) return n;
+    if (n.children) { const r = findNode(n.children, path, p); if (r) return r; }
+  }
+}
+
+function renderFind() {
+  const q = findQ;
+  let results = '';
+  if (q) {
+    const rows = findIndex[ws().tree].filter(([, , text]) => findCase ? text.includes(q) : text.toLowerCase().includes(q.toLowerCase()));
+    const groups = {};
+    rows.forEach(r => (groups[r[0]] = groups[r[0]] || []).push(r));
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), findCase ? 'g' : 'gi');
+    results = Object.keys(groups).length
+      ? `<div class="faint" style="font-size:11px;margin:4px">${rows.length} result${rows.length > 1 ? 's' : ''} in ${Object.keys(groups).length} file${Object.keys(groups).length > 1 ? 's' : ''}</div>` +
+        Object.entries(groups).map(([f, rs]) => `<div class="hit-file">${esc(f.split('/').pop())}<span>${esc(f.split('/').slice(0, -1).join('/'))}</span></div>` +
+          rs.map(([, ln, text]) => `<div class="hit" data-hit="${esc(f)}:${ln}"><span class="ln">${ln}</span>${esc(text).replace(re, m => `<mark>${m}</mark>`)}</div>`).join('')).join('')
+      : `<div class="empty">No matches in ${esc(ws().cwd)}</div>`;
+  } else {
+    results = `<div class="empty">Search file contents in ${esc(ws().cwd)}<br><span style="font-size:11px">try “scrollback”, “stale” or “clock”</span></div>`;
+  }
+  return `<input class="search" id="findIn" placeholder="Find in ${esc(ws().cwd)}" value="${esc(q)}">
+    <div class="find-opts"><button class="chip ${findCase ? 'on' : ''}" id="caseChip" title="Match case">Aa</button><button class="chip" title="Regex (not in mockup)">.*</button><span class="faint" style="font-size:11px;margin-left:auto;align-self:center">ripgrep</span></div>${results}`;
+}
+
+function renderAgents() {
+  const list = allClaude();
+  const live = list.filter(t => t.state !== 'ended');
+  const total = live.reduce((a, t) => a + t.mem, 0);
+  const stale = live.filter(isStale);
+  const order = { needs: 0, working: 1, idle: 2, ended: 3 };
+  const sorted = [...list].sort((a, b) => agentSort === 'memory'
+    ? (a.state === 'ended') - (b.state === 'ended') || b.mem - a.mem
+    : agentSort === 'age' ? b.ageH - a.ageH : order[a.state] - order[b.state]);
+  const maxMem = Math.max(...list.map(t => t.mem), 1);
+  return `<div class="ag-sum">
+      <div class="big">${fmtMem(total)} <small>across ${live.length} Claude session${live.length === 1 ? '' : 's'}</small></div>
+      <div class="faint" style="font-size:11px;margin-top:2px">Updated every 5 s · stale = idle over ${STALE_HOURS} h</div>
+      <div class="ag-actions">
+        ${stale.length ? `<button class="btn danger" data-act="closeStale">Close ${stale.length} stale · frees ${fmtMem(stale.reduce((a, t) => a + t.mem, 0))}</button>` : `<span class="faint" style="font-size:12px">No stale sessions 🎉</span>`}
+        <div class="seg">${['memory', 'age', 'state'].map(s => `<button class="${agentSort === s ? 'on' : ''}" data-sort="${s}">${s}</button>`).join('')}</div>
+      </div>
+    </div>` +
+    sorted.map(t => {
+      const ended = t.state === 'ended';
+      const color = ended ? 'var(--faint)' : isStale(t) ? 'var(--working)' : 'var(--accent)';
+      return `<div class="agent ${isStale(t) ? 'stale' : ''} ${ended ? 'ended' : ''}" data-goto="${t.ws.id}:${t.id}">
+        <div class="agent-top"><span class="dot ${t.state}"></span><span class="n">${esc(t.title)}</span><span class="m">${ended ? '—' : fmtMem(t.mem)}</span></div>
+        <div class="agent-sub"><span>${esc(t.ws.name)}</span><span>pid ${t.pid}</span><span>alive ${fmtAge(t.ageH)}</span>${ended ? '<span>closed · conversation saved</span>' : isStale(t) ? `<span class="stale-tag">idle ${fmtAge(t.idleH)} · stale</span>` : `<span class="state-${t.state}">${stateLabel[t.state]}</span>`}</div>
+        ${ended ? '' : `<div class="membar"><span style="width:${t.mem / maxMem * 100}%;background:${color}"></span></div>`}
+        ${confirmPid === t.pid ? `<div class="confirm">Close pid ${t.pid}? Frees about ${fmtMem(t.mem)}. The conversation stays saved and can be resumed.
+            <div class="agent-btns"><button class="btn danger" data-kill="${t.pid}">Close process</button><button class="btn ghost" data-act="cancelKill">Cancel</button></div></div>`
+          : `<div class="agent-btns">${ended ? `<button class="btn ghost" data-resume="${t.id}">Resume</button>` : `<button class="btn ghost" data-goto-btn="${t.ws.id}:${t.id}">Go to tab</button><button class="btn danger" data-ask="${t.pid}">Close</button>`}</div>`}
+      </div>`;
+    }).join('');
+}
+
+// ---------- actions ----------
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
+function switchWs(id) { activeWs = id; selectedFile = null; render(); }
+function gotoTab(wsId, tabId) { activeWs = wsId; ws().activeTab = tabId; render(); }
+function findTab(id) { for (const w of workspaces) { const t = w.tabs.find(t => t.id === id); if (t) return t; } }
+
+function killPid(pid) {
+  const t = workspaces.flatMap(w => w.tabs).find(t => t.pid === pid);
+  if (!t) return;
+  t.freed = t.mem; t.state = 'ended'; confirmPid = null;
+  toast(`Closed pid ${pid} · freed ${fmtMem(t.freed)} · conversation saved`);
+  render();
+}
+function closeStale() {
+  const s = workspaces.flatMap(w => w.tabs).filter(t => t.kind === 'claude' && isStale(t));
+  const freed = s.reduce((a, t) => a + t.mem, 0);
+  s.forEach(t => { t.freed = t.mem; t.state = 'ended'; });
+  toast(`Closed ${s.length} stale sessions · freed ${fmtMem(freed)}`);
+  render();
+}
+function resume(id) {
+  const t = findTab(id);
+  t.state = 'idle'; t.pid = 9000 + Math.floor(Math.random() * 900); t.mem = 180; t.ageH = 0; t.idleH = 0;
+  t.lines = [...t.lines, '', `<span class="ok">↻ Resumed with claude --resume</span> <span class="muted">· same conversation, new process, ${fmtMem(t.mem)}</span>`];
+  toast('Conversation resumed in a fresh process');
+  render();
+}
+function closeTab(id) {
+  const w = workspaces.find(w => w.tabs.some(t => t.id === id));
+  const i = w.tabs.findIndex(t => t.id === id);
+  w.tabs.splice(i, 1);
+  if (w.activeTab === id) w.activeTab = (w.tabs[i] || w.tabs[i - 1] || {}).id;
+  render();
+}
+function newTab(kind = 'shell') {
+  const id = 't' + uid++;
+  const t = kind === 'claude'
+    ? { id, title: 'claude', kind, pid: 9000 + uid, mem: 160, ageH: 0, idleH: 0, state: 'idle', ctx: 1, lines: [`<span class="star">✻</span> <b>Welcome to Claude Code</b>`, `<span class="muted">${esc(ws().cwd)}</span>`] }
+    : { id, title: 'zsh', kind, lines: [`<span class="muted">Last login: ${new Date().toDateString()}</span>`] };
+  ws().tabs.push(t); ws().activeTab = id; render();
+  document.getElementById('cmd').focus();
+}
+function newWorkspace() {
+  const n = workspaces.length + 1;
+  const id = 'w' + uid++;
+  workspaces.push({ id, name: 'workspace ' + n, cwd: '~', ports: [], tree: 'home', activeTab: null, tabs: [] });
+  activeWs = id; newTab('shell');
+  toast('New workspace · rename with a double-click (mockup)');
+}
+
+function runCmd(v) {
+  const t = tab(); if (!t || !v.trim()) return;
+  const echo = t.kind === 'shell' ? `<span class="acc">${esc(ws().cwd)} %</span> ${esc(v)}` : `<span class="acc">›</span> ${esc(v)}`;
+  if (v.trim() === 'clear') { t.lines = []; renderTerm(); return; }
+  let out;
+  if (t.kind === 'shell' && v.trim() === 'ls') out = trees[ws().tree].children.map(c => c.dir ? `<span class="acc">${esc(c.name)}/</span>` : esc(c.name)).join('   ');
+  else if (t.kind === 'shell' && v.trim() === 'claude') { t.kind = 'claude'; t.title = 'claude'; t.pid = 9000 + uid++; t.mem = 160; t.ageH = 0; t.idleH = 0; t.state = 'idle'; t.ctx = 1; out = `<span class="star">✻</span> <b>Welcome to Claude Code</b>`; }
+  else if (t.kind === 'claude') { out = `<span class="warn">✻</span> <span class="muted">Working… (mockup: Dork would pass this to the real Claude process)</span>`; t.state = 'working'; t.idleH = 0; setTimeout(() => { t.state = 'idle'; t.lines.push(`<span class="muted">✻ Worked for 3s · done</span>`); render(); }, 3000); }
+  else out = `<span class="faint">(mockup: nothing is executed. Try “ls”, “claude” or “clear”)</span>`;
+  t.lines = [...t.lines, '', echo, out];
+  render();
+}
+
+// ---------- palette ----------
+let palSel = 0, palItems = [];
+function palCommands() {
+  return [
+    ...workspaces.map((w, i) => ({ label: `Go to workspace: ${w.name}`, hint: `⌃${i + 1}`, run: () => switchWs(w.id) })),
+    ...workspaces.flatMap(w => w.tabs.map(t => ({ label: `Go to tab: ${t.title}`, hint: w.name, run: () => gotoTab(w.id, t.id) }))),
+    { label: 'New tab', hint: 'shell', run: () => newTab('shell') },
+    { label: 'New Claude tab', hint: 'claude', run: () => newTab('claude') },
+    { label: 'New workspace', hint: '', run: newWorkspace },
+    { label: 'Close all stale Claude sessions', hint: 'agents', run: closeStale },
+    { label: 'Show Agents panel', hint: '', run: () => { rpTab = 'agents'; showRp(true); render(); } },
+    { label: 'Show Files', hint: '', run: () => { rpTab = 'files'; showRp(true); render(); } },
+    { label: 'Find in workspace', hint: '', run: () => { rpTab = 'find'; showRp(true); render(); renderRight(true); } },
+    { label: 'Toggle sidebar', hint: '⌘B', run: () => document.getElementById('win').classList.toggle('no-sb') },
+    { label: 'Toggle right panel', hint: '⌘\\', run: () => document.getElementById('win').classList.toggle('no-rp') },
+  ];
+}
+function openPal() { document.getElementById('scrim').classList.add('show'); const i = document.getElementById('palIn'); i.value = ''; palSel = 0; renderPal(); i.focus(); }
+function closePal() { document.getElementById('scrim').classList.remove('show'); }
+function renderPal() {
+  const q = document.getElementById('palIn').value.toLowerCase();
+  palItems = palCommands().filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
+  palSel = Math.min(palSel, Math.max(palItems.length - 1, 0));
+  document.getElementById('palList').innerHTML = palItems.map((c, i) => `<div class="pal-item ${i === palSel ? 'sel' : ''}" data-pal="${i}"><span>${esc(c.label)}</span><small>${esc(c.hint)}</small></div>`).join('') || '<div class="empty">No matches</div>';
+}
+function showRp(on) { document.getElementById('win').classList.toggle('no-rp', !on); }
+
+// ---------- events ----------
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-close],[data-tab],[data-ws],[data-rp],[data-node],[data-hit],[data-ask],[data-kill],[data-resume],[data-sort],[data-act],[data-goto-btn],[data-goto],[data-port],[data-pal],[data-perm],#newTab,#toggleSb,#toggleRp,#openPal,#newWsBtn,#newWsBtn2,#meter,#caseChip,#scrim');
+  if (!el) return;
+  const d = el.dataset;
+  if (el.id === 'scrim') { if (e.target === el) closePal(); return; }
+  if (d.close) { e.stopPropagation(); closeTab(d.close); return; }
+  if (d.tab) { ws().activeTab = d.tab; render(); return; }
+  if (d.ws) { switchWs(d.ws); return; }
+  if (d.rp) { rpTab = d.rp; renderRight(true); return; }
+  if (d.node) {
+    const n = findNode(trees[ws().tree].children, d.node);
+    if (n.dir) n.open = !n.open; else { selectedFile = d.node; toast(`Would open ${n.name} in a preview tab`); }
+    renderRight(); return;
+  }
+  if (d.hit) { toast(`Would open ${d.hit}`); return; }
+  if (d.ask) { e.stopPropagation(); confirmPid = +d.ask; renderRight(); return; }
+  if (d.kill) { e.stopPropagation(); killPid(+d.kill); return; }
+  if (d.resume) { e.stopPropagation(); resume(d.resume); return; }
+  if (d.sort) { e.stopPropagation(); agentSort = d.sort; renderRight(); return; }
+  if (d.gotoBtn) { e.stopPropagation(); const [w, t] = d.gotoBtn.split(':'); gotoTab(w, t); return; }
+  if (d.act === 'cancelKill') { e.stopPropagation(); confirmPid = null; renderRight(); return; }
+  if (d.act === 'closeStale') { closeStale(); return; }
+  if (d.act === 'newClaude') { newTab('claude'); return; }
+  if (d.act === 'split') { toast('Splits come in milestone 1'); return; }
+  if (d.goto) { const [w, t] = d.goto.split(':'); gotoTab(w, t); return; }
+  if (d.port) { toast(`Would open localhost:${d.port} in your browser`); return; }
+  if (d.pal !== undefined) { const c = palItems[+d.pal]; closePal(); c && c.run(); return; }
+  if (d.perm) {
+    const t = tab();
+    t.lines = t.lines.filter(l => !l.includes('class="perm"'));
+    t.lines.push(d.perm === 'no' ? `<span class="bad">✗ Denied</span>` : `<span class="ok">✓ Allowed</span> <span class="muted">· running ffmpeg…</span>`);
+    t.state = d.perm === 'no' ? 'idle' : 'working';
+    render(); return;
+  }
+  if (el.id === 'newTab') { newTab('shell'); return; }
+  if (el.id === 'toggleSb') { document.getElementById('win').classList.toggle('no-sb'); return; }
+  if (el.id === 'toggleRp') { document.getElementById('win').classList.toggle('no-rp'); return; }
+  if (el.id === 'openPal') { openPal(); return; }
+  if (el.id === 'newWsBtn' || el.id === 'newWsBtn2') { newWorkspace(); return; }
+  if (el.id === 'meter') { rpTab = 'agents'; showRp(true); renderRight(); return; }
+  if (el.id === 'caseChip') { findCase = !findCase; renderRight(); return; }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'findIn') { findQ = e.target.value; renderRight(); }
+  if (e.target.id === 'palIn') { palSel = 0; renderPal(); }
+});
+
+document.getElementById('cmd').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { runCmd(e.target.value); e.target.value = ''; }
+});
+
+document.getElementById('palIn').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown') { palSel = Math.min(palSel + 1, palItems.length - 1); renderPal(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { palSel = Math.max(palSel - 1, 0); renderPal(); e.preventDefault(); }
+  if (e.key === 'Enter') { const c = palItems[palSel]; closePal(); c && c.run(); }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closePal(); return; }
+  if (e.metaKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPal(); }
+  if (e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); document.getElementById('win').classList.toggle('no-sb'); }
+  if (e.metaKey && e.key === '\\') { e.preventDefault(); document.getElementById('win').classList.toggle('no-rp'); }
+  if (e.ctrlKey && /^[1-9]$/.test(e.key)) { const w = workspaces[+e.key - 1]; if (w) { e.preventDefault(); switchWs(w.id); } }
+});
+
+render();
+</script>
+</body>
+</html>

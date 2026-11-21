@@ -1,0 +1,10 @@
+{
+  "files": [
+    "docs/architecture.md",
+    "docs/performance.md",
+    "docs/security.md",
+    "docs/setup.md",
+    "docs/roadmap.md",
+    "README.md"
+  ]
+}

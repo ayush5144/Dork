@@ -1,0 +1,41 @@
+# Roadmap
+
+> The code is always the source of truth. This file is only a reference for developers; if it disagrees with the code, follow the code.
+
+Each milestone ends with something usable.
+
+| # | Milestone | Done when |
+|---|---|---|
+| 0 | One native window running zsh on libghostty, GPU-rendered, scrollback cap applied | Claude Code runs smoothly in it, and an Instruments baseline is recorded in [performance.md](performance.md) |
+| 1 | Tabs and splits | Several tabs and splits, hidden ones not drawing |
+| 2 | Left sidebar of workspaces | Workspaces (folder + tabs) persist across relaunch |
+| 3 | Right panel: Files and Find | Live folder tree and ripgrep search |
+| 4 | Agent layer v1 | Hook socket, per-session state in sidebar and tabs, macOS notification on "needs you", Agents panel with memory tracking and stale closing, History view |
+| 5 | Our own ideas | Whatever we miss after daily use |
+
+## Status
+
+- [x] Layout mockup ([mockups/index.html](../mockups/index.html))
+- [x] Ghostty v1.4.0 vendored as a pinned submodule
+- [x] App shell skeleton: window, three panes, ⌘B / ⌘\ toggles, Settings (⌘,) with scrollback cap and stale hours. Builds with `swift build`; ~74 MB as a debug build.
+- [x] Xcode 27.2, Metal toolchain and Zig 0.17.1 installed
+- [x] `GhosttyKit.xcframework` built from v1.4.0
+- [x] Milestone 0 terminal: one tab running the login shell on libghostty (keyboard, mouse, scroll, input methods, copy/paste, title, shell restarts on exit)
+- [ ] Milestone 0 sign-off: daily-use check with Claude Code, Instruments baseline
+
+## Switching from cmux
+
+Keep cmux installed. Use Dork for one tab at a time, and switch fully only after Dork has run **a full week** without failing.
+
+## If Dork is not maintained
+
+GPU rendering cannot harm the Mac; macOS controls the hardware. The realistic failures are all fixed by quitting Dork, and the work itself (files, Claude conversations on disk) is never inside Dork.
+
+| Failure | Symptom | Prevention |
+|---|---|---|
+| Redrawing when nothing changes | Battery drain, warm laptop | Draw only on change, hidden tabs don't draw |
+| Memory leak | Slows over days, "out of memory" pauses | Scrollback cap; Dork shows its own memory |
+| Logs or cache growing | Disk fills | Size-limited, rotating files; no snapshots |
+| macOS update breaks it | Won't open or looks wrong | Ghostty stays pinned; use cmux until fixed |
+
+Worst case: Dork stops working one day and we go back to cmux. Nothing is lost.

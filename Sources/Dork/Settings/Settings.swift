@@ -1,0 +1,40 @@
+import Foundation
+
+/// The one place for Dork's settings and their defaults. Stored in UserDefaults.
+enum Settings {
+    /// Per-tab scrollback cap. Maps to Ghostty's `scrollback-limit-bytes`.
+    /// Ghostty's own default is 50 MB; Dork defaults lower because full history lives in the History view.
+    /// A change applies to new tabs only.
+    enum ScrollbackLimit: Int, CaseIterable {
+        case mb10 = 10, mb20 = 20, mb50 = 50, mb100 = 100, mb250 = 250
+        case unlimited = -1
+
+        static let `default`: ScrollbackLimit = .mb20
+
+        var title: String { self == .unlimited ? "Unlimited (not recommended)" : "\(rawValue) MB" }
+        /// Value for libghostty's config: bytes, or nil for unlimited.
+        var bytes: Int? { self == .unlimited ? nil : rawValue * 1_000_000 }
+    }
+
+    /// Hours of inactivity after which a Claude session counts as stale.
+    static let staleChoicesHours = [12, 24, 48, 72]
+    static let defaultStaleHours = 24
+
+    private enum Key {
+        static let scrollback = "scrollbackLimitMB"
+        static let staleHours = "staleAfterHours"
+    }
+
+    static var scrollbackLimit: ScrollbackLimit {
+        get { ScrollbackLimit(rawValue: UserDefaults.standard.integer(forKey: Key.scrollback)) ?? .default }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.scrollback) }
+    }
+
+    static var staleAfterHours: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: Key.staleHours)
+            return staleChoicesHours.contains(value) ? value : defaultStaleHours
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.staleHours) }
+    }
+}
