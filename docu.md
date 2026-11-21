@@ -46,3 +46,10 @@
 - RightPanelViewController: × closes the right panel
 - architecture.md: Layout lists the title-bar toggles and the × button
 
+## 2026-11-21 — Files name search, frosted meter, fades, launch focus
+
+- FilesPanelViewController: name search above the path, folder scope via magnifying glass, ⌘P; FileNameSearch uses ripgrep
+- Sidebar: list scrolls under a frosted memory meter with a fade; tab bar: edge fades
+- Terminal gets keyboard focus at launch (was the Files search box)
+- architecture.md: Layout (sidebar, center, Files) and shortcuts updated
+

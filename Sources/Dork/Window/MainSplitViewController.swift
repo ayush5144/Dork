@@ -151,6 +151,12 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     }
 
     @objc func showFiles(_ sender: Any?) { show(.files) }
+
+    /// ⌘P: Files with its name search ready for typing.
+    @objc func searchFiles(_ sender: Any?) {
+        show(.files)
+        rightPanel.filesPanel?.focusSearch()
+    }
     @objc func showFind(_ sender: Any?) { show(.find) }
     @objc func showAgents(_ sender: Any?) { show(.agents) }
     @objc func showHistory(_ sender: Any?) { show(.history) }
@@ -192,6 +198,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Rename Workspace…", "") { [weak self] in self?.renameWorkspace(nil) },
             .init("Close Workspace", "⇧⌘W") { [weak self] in self?.closeWorkspace(nil) },
             .init("Show Files", "⇧⌘E") { [weak self] in self?.showFiles(nil) },
+            .init("Search Files…", "⌘P") { [weak self] in self?.searchFiles(nil) },
             .init("Find in Workspace", "⇧⌘F") { [weak self] in self?.showFind(nil) },
             .init("Show Agents", "⇧⌘A") { [weak self] in self?.showAgents(nil) },
             .init("Show History", "⇧⌘H") { [weak self] in self?.showHistory(nil) },

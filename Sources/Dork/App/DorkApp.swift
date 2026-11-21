@@ -36,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MainWindowController()
         controller.showWindow(nil)
         mainWindow = controller
+        // The terminal gets the keyboard at launch, not the first text field AppKit finds.
+        controller.window?.initialFirstResponder = nil
+        DispatchQueue.main.async {
+            NSApp.sendAction(#selector(MainSplitViewController.focusTerminal(_:)), to: nil, from: nil)
+        }
         NSApp.activate()
     }
 

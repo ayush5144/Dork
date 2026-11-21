@@ -173,6 +173,39 @@ final class FilledView: NSView {
     override func updateLayer() { layer?.backgroundColor = fillColor.cgColor }
 }
 
+/// A vertical or horizontal fade from transparent to a color. Used to hint that a list scrolls on.
+final class FadeView: NSView {
+    enum Direction { case up, left, right }
+
+    private let gradient = CAGradientLayer()
+
+    init(color: NSColor, direction: Direction) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer = gradient
+        let solid = color.cgColor
+        let clear = color.withAlphaComponent(0).cgColor
+        gradient.colors = [clear, solid]
+        switch direction {
+        case .up: // transparent at the top, solid at the bottom
+            gradient.startPoint = CGPoint(x: 0.5, y: 1)
+            gradient.endPoint = CGPoint(x: 0.5, y: 0)
+        case .left: // solid at the left edge
+            gradient.startPoint = CGPoint(x: 1, y: 0.5)
+            gradient.endPoint = CGPoint(x: 0, y: 0.5)
+        case .right: // solid at the right edge
+            gradient.startPoint = CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Lets clicks pass through to the list underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 extension NSView {
     /// Pins this view to all edges of `container`.
     func pin(to container: NSView, insets: NSEdgeInsets = NSEdgeInsets()) {

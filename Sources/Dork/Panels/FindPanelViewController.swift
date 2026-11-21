@@ -113,7 +113,7 @@ final class FindPanelViewController: NSViewController, NSOutlineViewDataSource, 
 
         let id = searchID
         let task = Process()
-        let rg = ["/opt/homebrew/bin/rg", "/usr/local/bin/rg"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        let rg = Tools.ripgrep
         if let rg {
             task.executableURL = URL(fileURLWithPath: rg)
             task.arguments = ["--line-number", "--no-heading", "--color", "never", "--smart-case", "--fixed-strings",

@@ -44,6 +44,7 @@ enum MainMenu {
         item(view, "Hide Right Panel", #selector(Split.toggleRightPanel(_:)), "\\")
         view.addItem(.separator())
         item(view, "Files", #selector(Split.showFiles(_:)), "e", [.command, .shift])
+        item(view, "Search Files…", #selector(Split.searchFiles(_:)), "p")
         item(view, "Find", #selector(Split.showFind(_:)), "f", [.command, .shift])
         item(view, "Agents", #selector(Split.showAgents(_:)), "a", [.command, .shift])
         item(view, "History", #selector(Split.showHistory(_:)), "h", [.command, .shift])

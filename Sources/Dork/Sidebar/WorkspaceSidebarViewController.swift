@@ -5,6 +5,12 @@ import AppKit
 final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     private let table = NSTableView()
     private let meter = MemoryMeterView()
+    private let scroll = NSScrollView()
+    /// Frosted glass under the memory meter: the workspace list scrolls beneath it, blurred.
+    private let frost = NSVisualEffectView()
+    /// Soft fade above the meter while there are more workspaces below.
+    private let fade = FadeView(color: Theme.panel, direction: .up)
+    private static let meterHeight: CGFloat = 64
     private var isUpdatingSelection = false
 
     override func loadView() {
@@ -31,15 +37,29 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         menu.delegate = self
         table.menu = menu
 
-        let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        // The list runs under the frosted meter; the inset lets its last row scroll fully clear of it.
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: Self.meterHeight + 6, right: 0)
+        scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: Self.meterHeight, right: 0)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFade), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+
+        frost.material = .hudWindow
+        frost.blendingMode = .withinWindow
+        frost.state = .active
+        let tint = FilledView(Theme.panel.withAlphaComponent(0.82))
+        frost.addSubview(tint)
+        tint.pin(to: frost)
+        frost.addSubview(meter)
+        meter.pin(to: frost)
 
         meter.onClick = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
-        for view in [header, addButton, scroll, meter] as [NSView] {
+        for view in [header, addButton, scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -53,11 +73,15 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
-            scroll.bottomAnchor.constraint(equalTo: meter.topAnchor),
-            meter.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            meter.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            meter.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            meter.heightAnchor.constraint(equalToConstant: 64),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            frost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            frost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            frost.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            frost.heightAnchor.constraint(equalToConstant: Self.meterHeight),
+            fade.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: frost.topAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 28),
         ])
         view = root
 
@@ -83,6 +107,19 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             table.reloadData()
         }
         meter.update()
+        updateFade()
+    }
+
+    /// The fade shows only while more workspaces are hidden below the meter.
+    @objc private func updateFade() {
+        let visibleBottom = scroll.contentView.bounds.maxY - scroll.contentInsets.bottom
+        let moreBelow = table.bounds.height - visibleBottom > 4
+        fade.animator().alphaValue = moreBelow ? 1 : 0
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        updateFade()
     }
 
     private func isActive(_ workspace: Workspace) -> Bool { workspace.id == WorkspaceStore.shared.activeWorkspace?.id }

@@ -24,11 +24,16 @@ final class TabBarView: NSView {
     private let strip = FlippedView()
     private let newTabButton = Theme.iconButton("plus", tooltip: "New Tab (⌘T)", action: #selector(newTabClicked), target: nil)
     private let divider = FilledView(Theme.border)
+    /// Edge fades that appear when tabs are scrolled out of view on that side.
+    private let leftFade = FadeView(color: Theme.panel, direction: .left)
+    private let rightFade = FadeView(color: Theme.panel, direction: .right)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.panel.cgColor
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFades), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         scroll.documentView = strip
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
@@ -37,6 +42,8 @@ final class TabBarView: NSView {
         scroll.verticalScrollElasticity = .none
         newTabButton.target = self
         addSubview(scroll)
+        addSubview(leftFade)
+        addSubview(rightFade)
         addSubview(newTabButton)
         addSubview(divider)
     }
@@ -82,6 +89,16 @@ final class TabBarView: NSView {
         scroll.frame = NSRect(x: 0, y: 1, width: visible, height: height)
         newTabButton.frame = NSRect(x: visible, y: 1, width: Self.buttonWidth, height: height)
         divider.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
+        leftFade.frame = NSRect(x: 0, y: 1, width: 36, height: height)
+        rightFade.frame = NSRect(x: visible - 36, y: 1, width: 36, height: height)
+        updateFades()
+    }
+
+    @objc private func updateFades() {
+        let offset = scroll.contentView.bounds.minX
+        let overflow = strip.frame.width - scroll.frame.width
+        leftFade.isHidden = !(overflow > 1 && offset > 1)
+        rightFade.isHidden = !(overflow > 1 && offset < overflow - 1)
     }
 
     private func scrollActiveIntoView() {
