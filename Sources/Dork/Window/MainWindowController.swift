@@ -2,9 +2,22 @@ import AppKit
 
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
+    /// Saved under a new name so earlier, smaller saved sizes don't come back.
+    private static let frameName = "DorkWindow"
+    /// Smaller saved frames than this are ignored in favor of the default.
+    private static let minimumRestored = NSSize(width: 1000, height: 640)
+
+    /// Default size: most of the screen, centered (about 1265 × 840 on a 14" MacBook, like cmux),
+    /// capped on large displays.
+    private static func defaultFrame() -> NSRect {
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: min(visible.width * 0.86, 1680), height: min(visible.height * 0.88, 1080))
+        return NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1360, height: 840),
+            contentRect: Self.defaultFrame(),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -17,8 +30,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 900, height: 520)
         window.tabbingMode = .disallowed
         window.contentViewController = MainSplitViewController()
-        window.center()
-        window.setFrameAutosaveName("DorkMainWindow")
+        window.setFrame(Self.defaultFrame(), display: false)
+        // Restore the user's last size, unless it is missing or too small.
+        if window.setFrameUsingName(Self.frameName),
+           window.frame.width < Self.minimumRestored.width || window.frame.height < Self.minimumRestored.height {
+            window.setFrame(Self.defaultFrame(), display: false)
+        }
+        window.setFrameAutosaveName(Self.frameName)
         self.init(window: window)
         window.delegate = self
         // Panel toggles live in the real title bar so they stay clickable when the panels are hidden.

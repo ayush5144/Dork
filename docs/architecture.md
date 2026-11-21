@@ -16,6 +16,8 @@ No Electron, and no web views in the main window.
 
 ## Layout
 
+**Window size:** by default about 86% × 88% of the screen, centered (about 1265 × 813 on a 14" MacBook, close to cmux), capped at 1680 × 1080. The last size is restored unless it is smaller than 1000 × 640. Default pane widths: sidebar 260 pt, right panel 300 pt; dragged widths are remembered.
+
 All three panes are plain split-view panes that draw their own backgrounds. The system sidebar and inspector pane styles are not used: on macOS 26 they add materials and title-bar behavior that painted over Dork's colors and hid controls.
 
 - **Left sidebar:** workspaces. A workspace is a folder plus its tabs; several workspaces may share a folder. New workspaces open in the home folder right away, named "Dork", "Dork 2", …; Open Folder as Workspace picks a folder and uses its name. Each row shows a state dot, name, ⌃1–⌃9 shortcut (only when there is more than one workspace), state · tab count · Claude memory · stale count, and the folder. Click to switch, × to close (shown on the open workspace and on hover, like tabs), double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents. The list scrolls underneath the meter, which is frosted glass, so a half-visible workspace and a soft fade show there is more below.

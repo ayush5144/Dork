@@ -16,8 +16,8 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        sidebarItem.minimumThickness = 210
-        sidebarItem.maximumThickness = 380
+        sidebarItem.minimumThickness = 220
+        sidebarItem.maximumThickness = 420
         sidebarItem.canCollapse = true
         centerItem.minimumThickness = 420
         rightItem.minimumThickness = 280
@@ -31,7 +31,24 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         addSplitViewItem(sidebarItem)
         addSplitViewItem(centerItem)
         addSplitViewItem(rightItem)
-        splitView.autosaveName = "DorkMainSplit"
+        // A new name so the wider defaults apply once over earlier saved widths.
+        let autosaveName = "DorkSplit"
+        needsDefaultWidths = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames \(autosaveName)") == nil
+        splitView.autosaveName = autosaveName
+    }
+
+    static let defaultSidebarWidth: CGFloat = 260
+    static let defaultRightPanelWidth: CGFloat = 300
+    private var needsDefaultWidths = false
+
+    /// First launch (or no saved widths): sidebar 260 pt, right panel 300 pt. After that, the user's drags are kept.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard needsDefaultWidths else { return }
+        needsDefaultWidths = false
+        splitView.layoutSubtreeIfNeeded()
+        splitView.setPosition(Self.defaultSidebarWidth, ofDividerAt: 0)
+        splitView.setPosition(splitView.bounds.width - Self.defaultRightPanelWidth - splitView.dividerThickness, ofDividerAt: 1)
     }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {

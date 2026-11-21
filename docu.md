@@ -72,3 +72,9 @@
 - FolderWatcher now watches the folder the panel is in
 - architecture.md: Files section updated
 
+## 2026-11-21 — Bigger default window, wider sidebar
+
+- MainWindowController: default frame from the screen size; tiny saved frames ignored; new autosave name
+- MainSplitViewController: default sidebar 260 pt, right panel 300 pt (sidebar 220–420)
+- architecture.md: window size and default pane widths
+
