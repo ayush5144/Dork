@@ -18,12 +18,12 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     private let total = Theme.label("", size: 20, weight: .semibold)
     private let subtitle = Theme.label("", size: 11, color: Theme.faint)
     private let closeStaleButton = NSButton(title: "", target: nil, action: nil)
-    private let sortControl = NSSegmentedControl(labels: ["Memory", "Age", "State"], trackingMode: .selectOne, target: nil, action: nil)
+    private let sortControl = ThemedSegmentedControl(labels: ["Memory", "Age", "State"], trackingMode: .selectOne, target: nil, action: nil)
     private let table = NSTableView()
     private var rows: [Row] = []
     private var sort: Sort = .memory
     private(set) var mode: Mode = .claude
-    private let modeControl = NSSegmentedControl(labels: ["Claude sessions", "All apps"], trackingMode: .selectOne, target: nil, action: nil)
+    private let modeControl = ThemedSegmentedControl(labels: ["Claude sessions", "All apps"], trackingMode: .selectOne, target: nil, action: nil)
     private let note = Theme.label("", size: 10.5, color: Theme.faint)
     private var buttonsHeight: NSLayoutConstraint?
 
@@ -163,7 +163,7 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
             total.textColor = system.pressure == .normal ? Theme.text : (system.pressure == .warning ? Theme.working : Theme.needsYou)
         }
         subtitle.textColor = Theme.faint
-        note.stringValue = "Includes compressed and swapped memory, so it can add up to more than RAM. System processes aren't listed."
+        note.stringValue = "Includes compressed and swapped memory. System processes aren't listed."
         rows = monitor.apps.isEmpty ? [.header("Measuring…")] : monitor.apps.prefix(60).map { .app($0) }
         table.reloadData()
     }
@@ -392,10 +392,10 @@ final class AppMemoryRowView: NSView {
 /// A thin horizontal bar for relative memory.
 final class MemoryBar: NSView {
     var fraction: CGFloat = 0 { didSet { needsDisplay = true } }
-    var color: NSColor = .systemBlue { didSet { needsDisplay = true } }
+    var color: NSColor = Theme.accent { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 1, alpha: 0.07).setFill()
+        Theme.track.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2).fill()
         color.setFill()
         NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * min(1, max(0, fraction)), height: bounds.height), xRadius: 2, yRadius: 2).fill()

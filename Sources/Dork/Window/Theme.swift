@@ -1,21 +1,64 @@
 import AppKit
 
+/// A color theme. Dork is dark-only; every theme sets the surfaces, text and accent, while the
+/// status colors (working, needs you, …) stay the same so they always mean the same thing.
+struct ThemePalette: Equatable, Sendable {
+    let id: String
+    let name: String
+    let background: Int
+    let raised: Int
+    let border: Int
+    let text: Int
+    let muted: Int
+    let faint: Int
+    let accent: Int
+
+    static let dork = ThemePalette(id: "dork", name: "Dork", background: 0x15161c, raised: 0x22232d, border: 0x2a2c37,
+                                   text: 0xd8dae3, muted: 0x868ba0, faint: 0x5b6074, accent: 0x8ea4ff)
+    static let all: [ThemePalette] = [
+        .dork,
+        ThemePalette(id: "forest", name: "Forest", background: 0x121815, raised: 0x1d2621, border: 0x26342c,
+                     text: 0xd6e2da, muted: 0x82988a, faint: 0x56695c, accent: 0x6fd39a),
+        ThemePalette(id: "ember", name: "Ember", background: 0x1a1412, raised: 0x281f1b, border: 0x362923,
+                     text: 0xe8dcd4, muted: 0xa08c80, faint: 0x6e5d54, accent: 0xf0905a),
+        ThemePalette(id: "rose", name: "Rose", background: 0x1a1318, raised: 0x281d25, border: 0x362731,
+                     text: 0xe8d8e2, muted: 0xa08494, faint: 0x6d5765, accent: 0xf08cb8),
+        ThemePalette(id: "ocean", name: "Ocean", background: 0x0f161c, raised: 0x19232c, border: 0x23313b,
+                     text: 0xd3e1ea, muted: 0x7f98a8, faint: 0x546a78, accent: 0x5ec8e6),
+        ThemePalette(id: "graphite", name: "Graphite", background: 0x161616, raised: 0x232323, border: 0x2f2f2f,
+                     text: 0xdedede, muted: 0x8d8d8d, faint: 0x5f5f5f, accent: 0xcfcfcf),
+    ]
+
+    static func named(_ id: String) -> ThemePalette { all.first { $0.id == id } ?? .dork }
+}
+
 /// Dork's design rules in one place. Every view takes colors, fonts and sizes from here.
+/// Colors come from the current theme (`Theme.palette`, set by `Appearance`).
 @MainActor
 enum Theme {
-    // MARK: Colors (match mockups/index.html)
+    static var palette: ThemePalette = .dork
+
+    // MARK: Colors
     /// One background for the whole window (sidebar, tab bar, terminal, right panel), like cmux.
     /// Areas are separated by thin `border` lines, not by different shades.
-    static let background = rgb(0x15161c)
-    static let panel = background
+    static var background: NSColor { rgb(palette.background) }
+    static var panel: NSColor { background }
     /// The only lighter shade: hover, selection and the active tab.
-    static let panelRaised = rgb(0x22232d)
-    static let border = rgb(0x2a2c37)
-    static let text = rgb(0xd8dae3)
-    static let muted = rgb(0x868ba0)
-    static let faint = rgb(0x5b6074)
-    static let accent = rgb(0x8ea4ff)
-    static let accentFill = rgb(0x8ea4ff).withAlphaComponent(0.14)
+    static var panelRaised: NSColor { rgb(palette.raised) }
+    static var border: NSColor { rgb(palette.border) }
+    static var text: NSColor { rgb(palette.text) }
+    static var muted: NSColor { rgb(palette.muted) }
+    static var faint: NSColor { rgb(palette.faint) }
+    static var accent: NSColor { rgb(palette.accent) }
+    static var accentFill: NSColor { accent.withAlphaComponent(0.14) }
+    /// Selected rows in lists and the selected section in switchers.
+    static var selection: NSColor { accent.withAlphaComponent(0.22) }
+    /// The empty part of a bar (memory meters).
+    static var track: NSColor { rgb(TerminalConfigFile.mix(palette.text, palette.background, 0.08)) }
+    /// Secondary body text (Claude's replies in History).
+    static var textSecondary: NSColor { rgb(TerminalConfigFile.mix(palette.text, palette.background, 0.86)) }
+
+    // Status colors are the same in every theme.
     static let working = rgb(0xf2b84b)
     static let needsYou = rgb(0xff7a6b)
     static let idle = rgb(0x6f7489)
@@ -78,7 +121,7 @@ enum Theme {
         }
     }
 
-    private static func rgb(_ hex: Int) -> NSColor {
+    nonisolated static func rgb(_ hex: Int) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }
 }
@@ -154,6 +197,70 @@ final class StatusDot: NSView {
         } else {
             color.setFill()
             path.fill()
+        }
+    }
+}
+
+/// A table/outline row whose selection uses the theme (not the system blue).
+final class ThemedRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        Theme.selection.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+
+    /// Keeps text colors as set (no white-on-blue inversion).
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
+    }
+}
+
+/// A segmented control drawn in the theme's colors. The system one paints its selected segment
+/// grey or in the system accent, depending on whether the window is active, whatever color it is given.
+/// Clicking and keyboard handling stay the system's.
+final class ThemedSegmentedControl: NSSegmentedControl {
+    override func draw(_ dirtyRect: NSRect) {
+        let track = bounds.insetBy(dx: 0.5, dy: 1.5)
+        let trackPath = NSBezierPath(roundedRect: track, xRadius: 6, yRadius: 6)
+        Theme.panelRaised.setFill()
+        trackPath.fill()
+        Theme.border.setStroke()
+        trackPath.lineWidth = 1
+        trackPath.stroke()
+
+        let font = Theme.font(controlSize == .small ? 11.5 : 13, .medium)
+        let frames = segmentFrames(in: track, font: font)
+        for (index, frame) in frames.enumerated() {
+            let selected = isSelected(forSegment: index)
+            if selected {
+                Theme.selection.setFill()
+                NSBezierPath(roundedRect: frame.insetBy(dx: 2, dy: 2), xRadius: 4.5, yRadius: 4.5).fill()
+            }
+            let label = (self.label(forSegment: index) ?? "") as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: selected ? Theme.text : (isEnabled(forSegment: index) ? Theme.muted : Theme.faint),
+            ]
+            let size = label.size(withAttributes: attributes)
+            label.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2), withAttributes: attributes)
+        }
+    }
+
+    /// Equal widths when distributed equally; otherwise proportional to each label.
+    private func segmentFrames(in track: NSRect, font: NSFont) -> [NSRect] {
+        guard segmentCount > 0 else { return [] }
+        let natural: [CGFloat] = (0..<segmentCount).map { index in
+            if segmentDistribution == .fillEqually { return 1 }
+            let label = (self.label(forSegment: index) ?? "") as NSString
+            return label.size(withAttributes: [.font: font]).width + 16
+        }
+        let total = natural.reduce(0, +)
+        var x = track.minX
+        return natural.map { width in
+            let w = track.width * width / total
+            defer { x += w }
+            return NSRect(x: x, y: track.minY, width: w, height: track.height)
         }
     }
 }

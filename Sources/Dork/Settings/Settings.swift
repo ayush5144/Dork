@@ -45,6 +45,45 @@ enum Settings {
         static let memoryGuardrail = "memoryGuardrailEnabled"
         static let memoryLimitGB = "memoryLimitGB"
         static let claudeHooks = "claudeHooksEnabled"
+        static let historyAutoClear = "historyAutoClearDays"
+        static let theme = "theme"
+        static let fontFamily = "terminalFontFamily"
+        static let fontSize = "terminalFontSize"
+    }
+
+    // MARK: History
+
+    /// Clear conversations from History automatically once they are this many days old. 0 = never.
+    static let historyAutoClearChoices = [0, 7, 30, 90, 365]
+    static var historyAutoClearDays: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: Key.historyAutoClear)
+            return historyAutoClearChoices.contains(value) ? value : 0
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.historyAutoClear) }
+    }
+
+    // MARK: Appearance
+
+    static var themeID: String {
+        get { UserDefaults.standard.string(forKey: Key.theme) ?? ThemePalette.dork.id }
+        set { UserDefaults.standard.set(newValue, forKey: Key.theme) }
+    }
+
+    /// Terminal font family; nil means libghostty's built-in JetBrains Mono.
+    static var terminalFontFamily: String? {
+        get { UserDefaults.standard.string(forKey: Key.fontFamily) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.fontFamily) }
+    }
+
+    static let fontSizeChoices = Array(10...24)
+    static let defaultFontSize = 13
+    static var terminalFontSize: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: Key.fontSize)
+            return fontSizeChoices.contains(value) ? value : defaultFontSize
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.fontSize) }
     }
 
     /// Exact Claude state through hooks (see ClaudeHooks). On by default.

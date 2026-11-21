@@ -23,17 +23,16 @@ cp Resources/Info.plist $APP/Contents/Info.plist
 cp -R $GHOSTTY/zig-out/share/ghostty/shell-integration $APP/Contents/Resources/ghostty/
 cp -R $GHOSTTY/zig-out/share/terminfo $APP/Contents/Resources/terminfo
 
-if [[ ! -f build/Dork.icns ]]; then
-  ICONSET=build/Dork.iconset
-  mkdir -p $ICONSET
-  swift scripts/make-icon.swift build/icon-1024.png
-  for s in 16 32 128 256 512; do
-    sips -z $s $s build/icon-1024.png --out $ICONSET/icon_${s}x${s}.png >/dev/null
-    sips -z $((s*2)) $((s*2)) build/icon-1024.png --out $ICONSET/icon_${s}x${s}@2x.png >/dev/null
-  done
-  iconutil -c icns $ICONSET -o build/Dork.icns
-  rm -rf $ICONSET build/icon-1024.png
-fi
+# The icon is drawn by Dork itself (IconRenderer), the same drawing as the themed Dock icon.
+ICONSET=build/Dork.iconset
+rm -rf $ICONSET && mkdir -p $ICONSET
+.build/release/Dork render-icon build/icon-1024.png
+for s in 16 32 128 256 512; do
+  sips -z $s $s build/icon-1024.png --out $ICONSET/icon_${s}x${s}.png >/dev/null
+  sips -z $((s*2)) $((s*2)) build/icon-1024.png --out $ICONSET/icon_${s}x${s}@2x.png >/dev/null
+done
+iconutil -c icns $ICONSET -o build/Dork.icns
+rm -rf $ICONSET build/icon-1024.png
 cp build/Dork.icns $APP/Contents/Resources/Dork.icns
 
 # Ad-hoc signature: runs on this Mac without using a keychain certificate (no password prompts).

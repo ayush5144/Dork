@@ -380,6 +380,8 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is Node }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { ThemedRowView() }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let header = item as? SectionHeader {
             let label = Theme.label(header.title.uppercased(), size: 10.5, weight: .semibold, color: Theme.faint)

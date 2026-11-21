@@ -63,15 +63,18 @@ final class HistoryPanelViewController: NSViewController, NSTableViewDataSource,
         listTable.target = self
         listTable.action = #selector(openSelected)
         let refresh = Theme.iconButton("arrow.clockwise", tooltip: "Refresh", action: #selector(reloadList), target: self)
+        let clear = Theme.iconButton("trash", tooltip: "Clear History…", action: #selector(showClearMenu(_:)), target: self)
         let scroll = PanelStyle.scrollView(for: listTable)
-        for view in [listStatus, refresh, scroll] as [NSView] {
+        for view in [listStatus, clear, refresh, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             listContainer.addSubview(view)
         }
         NSLayoutConstraint.activate([
             listStatus.topAnchor.constraint(equalTo: listContainer.topAnchor, constant: 10),
             listStatus.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor, constant: 12),
-            listStatus.trailingAnchor.constraint(lessThanOrEqualTo: refresh.leadingAnchor, constant: -6),
+            listStatus.trailingAnchor.constraint(lessThanOrEqualTo: clear.leadingAnchor, constant: -6),
+            clear.centerYAnchor.constraint(equalTo: listStatus.centerYAnchor),
+            clear.trailingAnchor.constraint(equalTo: refresh.leadingAnchor, constant: -4),
             refresh.centerYAnchor.constraint(equalTo: listStatus.centerYAnchor),
             refresh.trailingAnchor.constraint(equalTo: listContainer.trailingAnchor, constant: -10),
             scroll.topAnchor.constraint(equalTo: listStatus.bottomAnchor, constant: 6),
@@ -115,6 +118,129 @@ final class HistoryPanelViewController: NSViewController, NSTableViewDataSource,
         let row = listTable.clickedRow >= 0 ? listTable.clickedRow : listTable.selectedRow
         guard items.indices.contains(row) else { return }
         open(items[row])
+    }
+
+    // MARK: Clearing
+
+    /// Time ranges in the Clear menu, like a browser's "Clear history".
+    private enum ClearRange: Int, CaseIterable {
+        case hour, day, week, month, all
+        var title: String { ["Last Hour", "Last 24 Hours", "Last 7 Days", "Last 30 Days", "All Time"][rawValue] }
+        /// For "Clear N conversations from …".
+        var phrase: String { ["the last hour", "the last 24 hours", "the last 7 days", "the last 30 days", "all time"][rawValue] }
+        var dates: ClosedRange<Date> {
+            let seconds: [Double] = [3600, 86_400, 7 * 86_400, 30 * 86_400]
+            return rawValue < seconds.count ? Date().addingTimeInterval(-seconds[rawValue])...Date.distantFuture : Date.distantPast...Date.distantFuture
+        }
+    }
+
+    @objc private func showClearMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem.sectionHeader(title: "Clear Conversations From"))
+        for range in ClearRange.allCases {
+            let item = NSMenuItem(title: range.title, action: #selector(clearRangeChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = range.rawValue
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let custom = NSMenuItem(title: "Custom Range…", action: #selector(chooseCustomRange), keyEquivalent: "")
+        custom.target = self
+        menu.addItem(custom)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func clearRangeChosen(_ sender: NSMenuItem) {
+        guard let range = ClearRange(rawValue: sender.tag) else { return }
+        confirmClear(range.dates, phrase: range.phrase)
+    }
+
+    /// Asks for a From and To date, then continues to the confirmation.
+    @objc private func chooseCustomRange() {
+        guard let window = view.window else { return }
+        let calendar = Calendar.current
+        func picker(_ date: Date) -> NSDatePicker {
+            let picker = NSDatePicker()
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = .yearMonthDay
+            picker.dateValue = date
+            picker.maxDate = Date()
+            return picker
+        }
+        let from = picker(calendar.date(byAdding: .day, value: -7, to: Date()) ?? Date())
+        let to = picker(Date())
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "From:"), from], [NSTextField(labelWithString: "To:"), to]])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.frame = NSRect(x: 0, y: 0, width: 240, height: 56)
+
+        let alert = NSAlert()
+        alert.messageText = "Clear conversations from a custom range"
+        alert.informativeText = "Conversations last active between these days, both included."
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let start = calendar.startOfDay(for: min(from.dateValue, to.dateValue))
+            let endDay = calendar.startOfDay(for: max(from.dateValue, to.dateValue))
+            let end = calendar.date(byAdding: .day, value: 1, to: endDay)?.addingTimeInterval(-1) ?? endDay
+            let format = DateFormatter()
+            format.dateStyle = .medium
+            let phrase = start == endDay ? format.string(from: start) : "\(format.string(from: start)) to \(format.string(from: endDay))"
+            // Let the first sheet close before the next one opens.
+            DispatchQueue.main.async { self.confirmClear(start...end, phrase: phrase) }
+        }
+    }
+
+    /// Counts what would be cleared, then asks. The active workspace's folder by default,
+    /// with a checkbox to include every other folder.
+    private func confirmClear(_ dates: ClosedRange<Date>, phrase: String) {
+        let folder = listedFolder.isEmpty ? NSHomeDirectory() : listedFolder
+        let running = HistoryCleaner.runningSessionIDs()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let all = HistoryCleaner.allConversations()
+            let everywhere = HistoryCleaner.matching(all, in: dates, directory: nil, running: running)
+            let here = HistoryCleaner.matching(all, in: dates, directory: folder, running: running)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.askToClear(here: here, everywhere: everywhere, folder: folder, phrase: phrase) }
+            }
+        }
+    }
+
+    private func askToClear(here: [HistoryCleaner.Conversation], everywhere: [HistoryCleaner.Conversation], folder: String, phrase: String) {
+        guard let window = view.window else { return }
+        let others = everywhere.count - here.count
+        let alert = NSAlert()
+        func plural(_ count: Int) -> String { count == 1 ? "1 conversation" : "\(count) conversations" }
+        guard !everywhere.isEmpty else {
+            alert.messageText = "Nothing to clear"
+            alert.informativeText = "No conversations from \(phrase), in any folder."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        alert.messageText = here.isEmpty ? "Clear conversations from \(phrase)?" : "Clear \(plural(here.count)) from \(phrase)?"
+        alert.informativeText = (here.isEmpty ? "None in \(Format.path(folder)). " : "From \(Format.path(folder)). ")
+            + "They move to the Trash, so you can put them back; Claude can't resume them from there. Conversations running right now are kept."
+        var otherFolders: NSButton?
+        if others > 0 {
+            let box = NSButton(checkboxWithTitle: "Also clear other folders (\(plural(others)))", target: nil, action: nil)
+            box.state = here.isEmpty ? .on : .off
+            alert.accessoryView = box
+            otherFolders = box
+        }
+        alert.addButton(withTitle: "Move to Trash")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let chosen = otherFolders?.state == .on ? everywhere : here
+            guard !chosen.isEmpty else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                HistoryCleaner.moveToTrash(chosen)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.reloadList() } }
+            }
+        }
     }
 
     // MARK: Conversation
@@ -226,6 +352,8 @@ final class HistoryPanelViewController: NSViewController, NSTableViewDataSource,
 
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === listTable ? items.count : shownMessages.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ThemedRowView() }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         tableView === listTable ? listCell(items[row]) : messageCell(shownMessages[row])
     }
@@ -270,7 +398,7 @@ final class HistoryPanelViewController: NSViewController, NSTableViewDataSource,
         let role = Theme.label(isUser ? "You" : "Claude", size: 11, weight: .semibold, color: isUser ? Theme.accent : Theme.claude)
         let text = NSTextField(wrappingLabelWithString: message.text)
         text.font = Theme.font(12.5)
-        text.textColor = isUser ? Theme.text : NSColor(white: 0.82, alpha: 1)
+        text.textColor = isUser ? Theme.text : Theme.textSecondary
         text.isSelectable = true
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for view in [role, text] {

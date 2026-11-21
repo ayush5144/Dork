@@ -6,6 +6,8 @@ import AppKit
 ///
 /// - close: closing tabs and workspaces (including the last one), and when Dork asks first.
 /// - organize: renaming tabs (and that names are saved), reordering tabs and workspaces.
+/// - theme: switching theme live: no view keeps an old color, terminals carry over, terminal colors follow.
+/// - history: which conversations a clear picks (time range, folder, running sessions kept). Touches no files.
 @MainActor
 enum SelfTest {
     static func run() {
@@ -15,6 +17,8 @@ enum SelfTest {
         if arguments[index + 1] == "hooks" { hooks(output: arguments[index + 2]); return }
         if arguments[index + 1] == "drop" { drop(output: arguments[index + 2]); return }
         if arguments[index + 1] == "window" { window(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "theme" { theme(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "history" { history(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
         var lines: [String] = []
@@ -158,6 +162,118 @@ enum SelfTest {
                 }
             }
         }
+    }
+
+    /// Switches Dork → Forest with a busy tab open, then checks every view in the window for a
+    /// leftover Dork color, that the tab's terminal moved into the new window, and the terminal config.
+    private static func theme(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func mainWindow() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController } }
+        func hex(_ color: NSColor?) -> Int? {
+            guard let c = color?.usingColorSpace(.sRGB), c.alphaComponent > 0.99 else { return nil }
+            return Int((c.redComponent * 255).rounded()) << 16 | Int((c.greenComponent * 255).rounded()) << 8 | Int((c.blueComponent * 255).rounded())
+        }
+        let old = ThemePalette.dork
+        let oldColors: Set<Int> = [old.background, old.raised, old.border, old.text, old.muted, old.faint, old.accent]
+        /// Views (and labels) still painted in one of the old theme's colors.
+        func leftovers(in view: NSView) -> [String] {
+            var found: [String] = []
+            var colors: [NSColor?] = []
+            if let cg = view.layer?.backgroundColor { colors.append(NSColor(cgColor: cg)) }
+            if let cg = view.layer?.borderColor { colors.append(NSColor(cgColor: cg)) }
+            if let field = view as? NSTextField { colors.append(field.textColor) }
+            if let button = view as? NSButton { colors.append(button.contentTintColor) }
+            if colors.contains(where: { hex($0).map(oldColors.contains) == true }) {
+                found.append(String(describing: type(of: view)) + ((view as? NSTextField).map { " \"\($0.stringValue.prefix(20))\"" } ?? ""))
+            }
+            for sub in view.subviews where !(sub is TerminalSurfaceView) { found += leftovers(in: sub) }
+            return found
+        }
+
+        Settings.themeID = old.id
+        Appearance.apply()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated { _ = store.addTab(initialInput: "sleep 60\n") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            MainActor.assumeIsolated {
+                let tab = store.activeTab
+                let oldContent = mainWindow()?.contentViewController
+                // Control: in the Dork theme the same scan must find Dork colors, or the check proves nothing.
+                let before = mainWindow()?.contentView.map(leftovers(in:))?.count ?? 0
+                check("scan finds colors (control)", before > 20, "\(before) Dork-colored views before switching")
+                Settings.themeID = "forest"
+                Appearance.apply()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    MainActor.assumeIsolated {
+                        let window = mainWindow()
+                        check("window rebuilt", window?.contentViewController !== oldContent && window?.isVisible == true,
+                              "new views: \(window?.contentViewController !== oldContent)")
+                        let found = (window?.contentView.map(leftovers(in:)) ?? ["no window"])
+                            + (window?.titlebarAccessoryViewControllers.flatMap { leftovers(in: $0.view) } ?? [])
+                        check("no old colors left", found.isEmpty, found.isEmpty ? "every view uses Forest" : found.prefix(12).joined(separator: ", "))
+                        check("window background", hex(window?.backgroundColor) == 0x121815, String(format: "%06x", hex(window?.backgroundColor) ?? 0))
+                        check("terminal carried over", tab?.surface.window === window && store.activeTab?.needsConfirmBeforeClosing == true,
+                              "in window: \(tab?.surface.window === window), still running: \(store.activeTab?.needsConfirmBeforeClosing ?? false)")
+                        let config = (try? String(contentsOf: TerminalConfigFile.url, encoding: .utf8)) ?? ""
+                        check("terminal colors", config.contains("background = 121815") && config.contains("cursor-color = 6fd39a"),
+                              config.split(separator: "\n").filter { $0.hasPrefix("background") || $0.hasPrefix("cursor-color") }.joined(separator: ", "))
+                        Settings.themeID = old.id
+                        Appearance.apply()
+                        let back = (try? String(contentsOf: TerminalConfigFile.url, encoding: .utf8)) ?? ""
+                        check("back to Dork", back.contains("background = 15161c") && Theme.palette == .dork, "palette: \(Theme.palette.name)")
+                        lines.append(failed ? "FAIL" : "PASS")
+                        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                        exit(failed ? 1 : 0)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The selection logic behind History's Clear menu and the automatic clear, on made-up conversations.
+    private static func history(output: String) {
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        let now = Date()
+        let here = TranscriptStore.projectFolderName(for: "/Users/test/dev/app")
+        let elsewhere = TranscriptStore.projectFolderName(for: "/Users/test/other")
+        func conversation(_ id: String, hoursAgo: Double, folder: String) -> HistoryCleaner.Conversation {
+            HistoryCleaner.Conversation(url: URL(fileURLWithPath: "/nonexistent/\(folder)/\(id).jsonl"),
+                                        modified: now.addingTimeInterval(-hoursAgo * 3600), projectFolder: folder)
+        }
+        let all = [
+            conversation("a", hoursAgo: 0.5, folder: here),
+            conversation("b", hoursAgo: 30, folder: here),
+            conversation("c", hoursAgo: 24 * 10, folder: here),
+            conversation("d", hoursAgo: 2, folder: elsewhere),
+            conversation("running", hoursAgo: 0.1, folder: here),
+        ]
+        func ids(_ list: [HistoryCleaner.Conversation]) -> String {
+            list.map { $0.url.deletingPathExtension().lastPathComponent }.sorted().joined(separator: ",")
+        }
+        let lastDay = now.addingTimeInterval(-86_400)...Date.distantFuture
+        let r1 = HistoryCleaner.matching(all, in: lastDay, directory: "/Users/test/dev/app", running: ["running"])
+        check("last 24 hours, this folder", ids(r1) == "a", ids(r1))
+        let r2 = HistoryCleaner.matching(all, in: lastDay, directory: nil, running: ["running"])
+        check("last 24 hours, all folders", ids(r2) == "a,d", ids(r2))
+        let r3 = HistoryCleaner.matching(all, in: Date.distantPast...Date.distantFuture, directory: "/Users/test/dev/app", running: [])
+        check("all time, nothing running", ids(r3) == "a,b,c,running", ids(r3))
+        let older = HistoryCleaner.matching(all, in: Date.distantPast...now.addingTimeInterval(-7 * 86_400), directory: nil, running: ["running"])
+        check("automatic: older than 7 days", ids(older) == "c", ids(older))
+        lines.append(failed ? "FAIL" : "PASS")
+        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+        exit(failed ? 1 : 0)
     }
 
     /// Closing the window hides it and keeps sessions running; the Dock icon brings it back.

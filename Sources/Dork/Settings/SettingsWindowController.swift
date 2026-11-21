@@ -11,6 +11,7 @@ final class SettingsWindowController: NSWindowController {
         // The window title names the section you are in, like other Mac apps.
         tabs.canPropagateSelectedChildViewControllerTitle = true
         tabs.addTabViewItem(Self.item("General", symbol: "gearshape", controller: GeneralSettingsViewController()))
+        tabs.addTabViewItem(Self.item("Appearance", symbol: "paintpalette", controller: AppearanceSettingsViewController()))
         tabs.addTabViewItem(Self.item("Terminal", symbol: "terminal", controller: TerminalSettingsViewController()))
         tabs.addTabViewItem(Self.item("Claude", symbol: "sparkles", controller: ClaudeSettingsViewController()))
 
@@ -145,6 +146,71 @@ final class GeneralSettingsViewController: SettingsPane {
 }
 
 @MainActor
+final class AppearanceSettingsViewController: SettingsPane {
+    private static let builtInFont = "JetBrains Mono (built in)"
+    private var fonts: [String] = []
+
+    override func build() {
+        addHeading("Theme")
+        let themes = popup(ThemePalette.all.map(\.name),
+                           selected: ThemePalette.all.firstIndex { $0.id == Settings.themeID } ?? 0,
+                           action: #selector(themeChanged(_:)))
+        // A swatch of each theme's accent on its background, next to its name.
+        for (item, theme) in zip(themes.itemArray, ThemePalette.all) { item.image = Self.swatch(theme) }
+        addRow("Color theme:", themes,
+               help: "Sidebar, tabs, panels, terminal colors and the Dock icon change together. Open terminals keep running.")
+
+        addHeading("Terminal font")
+        fonts = Self.monospacedFamilies()
+        let family = popup([Self.builtInFont] + fonts,
+                           selected: Settings.terminalFontFamily.flatMap { fonts.firstIndex(of: $0) }.map { $0 + 1 } ?? 0,
+                           action: #selector(fontChanged(_:)))
+        addRow("Font:", family)
+        let size = popup(Settings.fontSizeChoices.map { "\($0) pt" },
+                         selected: Settings.fontSizeChoices.firstIndex(of: Settings.terminalFontSize) ?? 0,
+                         action: #selector(sizeChanged(_:)))
+        addRow("Size:", size, help: "⌘+ and ⌘- still change the size in one tab for a while; this is the size every tab starts with.")
+    }
+
+    @objc private func themeChanged(_ sender: NSPopUpButton) {
+        Settings.themeID = ThemePalette.all[sender.indexOfSelectedItem].id
+        Appearance.apply()
+    }
+
+    @objc private func fontChanged(_ sender: NSPopUpButton) {
+        Settings.terminalFontFamily = sender.indexOfSelectedItem == 0 ? nil : fonts[sender.indexOfSelectedItem - 1]
+        Appearance.apply()
+    }
+
+    @objc private func sizeChanged(_ sender: NSPopUpButton) {
+        Settings.terminalFontSize = Settings.fontSizeChoices[sender.indexOfSelectedItem]
+        Appearance.apply()
+    }
+
+    /// Installed fixed-width font families, by name.
+    private static func monospacedFamilies() -> [String] {
+        let manager = NSFontManager.shared
+        let names = manager.availableFontNames(with: .fixedPitchFontMask) ?? []
+        let families = Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
+        return families.filter { !$0.hasPrefix(".") }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    private static func swatch(_ theme: ThemePalette) -> NSImage {
+        NSImage(size: NSSize(width: 28, height: 14), flipped: false) { rect in
+            Theme.rgb(theme.background).setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4).fill()
+            Theme.rgb(theme.accent).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - 12, y: 3, width: 8, height: 8)).fill()
+            Theme.rgb(theme.text).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 4, y: 6, width: 10, height: 2), xRadius: 1, yRadius: 1).fill()
+            Theme.rgb(theme.border).setStroke()
+            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4).stroke()
+            return true
+        }
+    }
+}
+
+@MainActor
 final class TerminalSettingsViewController: SettingsPane {
     override func build() {
         addHeading("Scrollback")
@@ -186,6 +252,26 @@ final class ClaudeSettingsViewController: SettingsPane {
         limitPopup = limit
         addRow("Warn above:", limit,
                help: "All Claude sessions on this Mac together, in Dork and other apps. Dork notifies you once when they pass this and offers to close stale ones.")
+
+        addHeading("History")
+        let autoClear = popup(Settings.historyAutoClearChoices.map(Self.autoClearTitle),
+                              selected: Settings.historyAutoClearChoices.firstIndex(of: Settings.historyAutoClearDays) ?? 0,
+                              action: #selector(autoClearChanged(_:)))
+        addRow("Clear conversations:", autoClear,
+               help: "Conversations not touched for this long move to the Trash, from every folder. Running ones are kept. To clear now, use the trash button in History. Claude Code also has its own cleanup (cleanupPeriodDays in its settings).")
+    }
+
+    private static func autoClearTitle(_ days: Int) -> String {
+        switch days {
+        case 0: "Never"
+        case 365: "After 1 year"
+        default: "After \(days) days"
+        }
+    }
+
+    @objc private func autoClearChanged(_ sender: NSPopUpButton) {
+        Settings.historyAutoClearDays = Settings.historyAutoClearChoices[sender.indexOfSelectedItem]
+        HistoryCleaner.runAutomatic()
     }
 
     @objc private func hooksToggled(_ sender: NSButton) {

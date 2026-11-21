@@ -195,6 +195,8 @@ final class FindPanelViewController: NSViewController, NSOutlineViewDataSource, 
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is FileResult }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { ThemedRowView() }
+
     /// Drag a result into a terminal (types the path), Finder or other apps.
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
         let path = (item as? FileResult)?.path ?? (item as? LineResult)?.path

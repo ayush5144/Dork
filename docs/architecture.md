@@ -29,7 +29,7 @@ All three panes are plain split-view panes on **one background color** (the term
   - links for ports that programs in its tabs listen on (`:3000`), opening `http://localhost:<port>`.
   New workspaces open in the home folder right away; Open Folder as Workspace picks a folder. Closing a workspace's last tab closes the workspace; the only workspace stays, empty, with a New Tab prompt. Closing a workspace always asks first, like cmux ("Its 2 tabs will close", noting any that are running something). Closing the last workspace leaves none: the window shows "No workspaces" with New Workspace, and ⌘T or ⌘N starts a new one. Click to switch, drag to reorder, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. Two stat bars sit at the bottom: **Mac memory** (used of total, like Activity Monitor's Memory Used, colored by macOS memory pressure, with swap) and **Claude sessions** (stale memory in amber, red when over the guardrail limit). Clicking Mac memory opens Agents → All apps; clicking Claude sessions opens Agents → Claude sessions. The list scrolls underneath the meter, which is frosted glass, so a half-visible workspace and a soft fade show there is more below.
 - **Center:** the active workspace's name and folder in the title-bar strip, then the tab bar, then the active tab's terminal. Tabs are as wide as the sidebar minus a little and shrink to 150 pt; past that they keep their width and the row scrolls sideways (trackpad or mouse wheel), keeping the active tab in view, with + pinned at the right; edges fade where tabs are scrolled out of view. The active tab has a lighter background and an accent line along its top. Claude tabs show ✻ and a state dot. Double-click a tab (or right-click → Rename Tab…) to name it; an empty name goes back to the shell's title. Names are saved. Drag a tab to reorder; right-click also has Close Tab and Close Other Tabs; files dropped on the terminal (from Finder, Files or Find) are typed as shell-quoted paths; middle-click or × closes. A workspace with no tabs shows an empty state with New Tab.
-- **Right panel:** Files, Find, Agents, History, and × to close the panel.
+- **Right panel:** Files, Find, Agents, History, and × to close the panel. No divider under the switcher; each section starts right below it.
 - **Files** works like stepping into a worktree. The panel is always *in* one folder, and it **follows the terminal** (terminal → Files only):
   - A `cd` in the active tab, switching tabs, or switching workspaces moves the panel to that tab's folder (new tabs start in the workspace folder). The shell reports its directory after every `cd` through shell integration.
   - Browsing in Files yourself sticks until the next `cd` or tab/workspace switch. A `cd` during a search waits until the search is cleared.
@@ -77,16 +77,21 @@ The interactive layout mockup is [mockups/index.html](../mockups/index.html).
 
 ## Settings
 
-Settings (⌘,) has three sections, all stored through `Settings/Settings.swift`. Each section is headed groups of settings written as plain sentences, with a short explanation under each; the window fits each section and its title names it.
+Settings (⌘,) has four sections, all stored through `Settings/Settings.swift`. Each section is headed groups of settings written as plain sentences, with a short explanation under each; the window fits each section and its title names it.
 
 | Section · group | Setting | Default |
 |---|---|---|
 | General · When Dork opens | Reopen Claude sessions: Don't reopen / Ready to resume / Resume automatically | Ready to resume |
+| Appearance · Theme | Color theme: Dork, Forest, Ember, Rose, Ocean, Graphite | Dork |
+| Appearance · Terminal font | Font (installed fixed-width families); Size | JetBrains Mono (built in), 13 pt |
 | Terminal · Scrollback | History kept per tab | 20 MB |
 | Claude · Status | Show exactly what Claude is doing and when it needs you (hooks) | On |
 | Claude · Idle sessions | Mark a session stale after | 24 hours idle |
 | Claude · Memory | Warn me when Claude sessions use too much memory; Warn above | On, 6 GB |
+| Claude · History | Clear conversations: Never / After 7, 30, 90 days / After 1 year | Never |
 
+- **Themes:** a theme (`ThemePalette` in `Window/Theme.swift`) sets the surfaces, text and accent; status colors (working, needs you, …) are the same in every theme. Every view takes its colors from `Theme`, which reads the current palette; no color is defined anywhere else (the icon drawing aside). Switching (`Window/Appearance.swift`) rewrites the terminal config and applies it to open terminals, rebuilds the window's views from the new palette (terminals move over untouched, still running), recolors the title-bar buttons, and redraws the Dock icon with the theme's accent. Finder and Launchpad keep the bundled Dork icon. Switchers (`ThemedSegmentedControl`) and list selections (`ThemedRowView`) are drawn by Dork, because the system ones paint grey or the system accent. `--self-test theme` checks that no view keeps an old color.
+- **App icon:** drawn in code by `Window/IconRenderer.swift`; `Dork render-icon <out.png> [theme]` writes it, and `scripts/build-app.sh` turns that into `Dork.icns`.
 - **Restoring sessions:** when Dork saves workspaces it records, per tab, the Claude session running in it (session ID, account `CLAUDE_CONFIG_DIR`, folder). On launch such a tab opens in that folder with `claude --resume <id>` typed at the prompt ("Ready to resume", press Return) or run ("Resume automatically").
 - **Typed input waits for the prompt:** text Dork types into a new tab (resume commands, New Claude Tab, `--run`) is sent shortly after the shell's first prompt, so it appears once instead of echoed before the shell starts.
 - **Memory guardrail:** when all Claude sessions together pass the limit, Dork sends one notification (clicking it opens Agents) and turns the memory meter and Agents summary red. It notifies again only after usage drops below 90% of the limit and rises past it again.
@@ -143,6 +148,7 @@ Every Claude conversation exists in two places, and Dork uses both.
 | Limit | Capped (setting) | None |
 | Survives closing the tab | No | Yes |
 
-- **How Settings reach the terminal:** libghostty only reads config from files, so Dork writes `~/.dork/terminal.conf` from its Settings (scrollback cap, colors, padding) and loads only that file. It does not read Ghostty's own config. When Settings change, the file is rewritten and libghostty reloads it.
+- **How Settings reach the terminal:** libghostty only reads config from files, so Dork writes `~/.dork/terminal.conf` from its Settings and theme (scrollback cap, colors, font, padding) and loads only that file. It does not read Ghostty's own config. When Settings change, the file is rewritten and libghostty reloads it.
 - **Scrollback cap** is a setting (Settings → Terminal). Dork default: **20 MB per tab**. Ghostty's own default is 50 MB. Ghostty compresses idle old scrollback, and a changed cap only applies to **new** tabs. Ghostty 1.4 names: `scrollback-limit-bytes`, plus an optional `scrollback-limit-lines`.
 - **History view** lists conversations started in the workspace's folder across all Claude accounts (`~/.claude` and `~/.claude-accounts/*`), with the active tab's live session first. Opening one reads the transcript on a background queue and shows your messages, Claude's replies and one line per tool, searchable, with Resume in New Tab. Use it for reading old chats; use scrollback for "scroll up a bit".
+- **Clearing History** (trash button next to refresh): Last Hour, Last 24 Hours, Last 7 Days, Last 30 Days, All Time, or Custom Range… (From/To days). Dork counts the conversations last active in that range and asks; it clears the workspace's folder, with a checkbox to include other folders. Settings → Claude → History can clear conversations automatically once they reach an age (checked a minute after launch, then every 6 hours, all folders). Either way conversations **move to the Trash** with their subagent folder, never deleted outright, and sessions running right now are kept (`Agents/HistoryCleaner.swift`).

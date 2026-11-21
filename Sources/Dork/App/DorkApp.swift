@@ -6,6 +6,8 @@ struct DorkMain {
     @MainActor static func main() {
         // `Dork hook` is run by Claude Code's hooks: report the event and exit, no window.
         if CommandLine.arguments.dropFirst().first == "hook" { ClaudeHooks.runClient() }
+        // `Dork render-icon <out.png> [theme]`: draws the app icon (used by scripts/build-app.sh).
+        if CommandLine.arguments.dropFirst().first == "render-icon" { IconRenderer.renderToFile(arguments: Array(CommandLine.arguments.dropFirst(2))) }
         LaunchEnvironment.sanitize()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -22,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(appDelegate: self)
+        Appearance.load()
         guard GhosttyRuntime.shared.start() else {
             let alert = NSAlert()
             alert.messageText = "Dork could not start its terminal engine."
@@ -35,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClaudeHookServer.shared.start { event in WorkspaceStore.shared.handleHook(event) }
         WorkspaceStore.shared.restore()
         AgentMonitor.shared.start()
+        HistoryCleaner.startAutomatic()
         openTabFromCommandLine()
         #if DEBUG
         ViewDump.run()

@@ -11,7 +11,7 @@ final class RightPanelViewController: NSViewController {
         var title: String { ["Files", "Find", "Agents", "History"][rawValue] }
     }
 
-    private let segments = NSSegmentedControl()
+    private let segments = ThemedSegmentedControl()
     private let content = NSView()
     private lazy var sections: [Section: NSViewController] = [
         .files: FilesPanelViewController(),
@@ -37,8 +37,7 @@ final class RightPanelViewController: NSViewController {
         segments.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let close = Theme.iconButton("xmark", tooltip: "Close Right Panel (⌘\\)", action: #selector(MainSplitViewController.toggleRightPanel(_:)), target: nil)
-        let divider = FilledView(Theme.border)
-        for view in [segments, close, divider, content] {
+        for view in [segments, close, content] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -50,11 +49,8 @@ final class RightPanelViewController: NSViewController {
             close.widthAnchor.constraint(equalToConstant: 22),
             close.heightAnchor.constraint(equalToConstant: 22),
             segments.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -6),
-            divider.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: Theme.panelHeaderHeight - 1),
-            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            content.topAnchor.constraint(equalTo: divider.bottomAnchor),
+            // No divider under the section switcher; the section's content starts just below it.
+            content.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 2),
             content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),

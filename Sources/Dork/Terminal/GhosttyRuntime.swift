@@ -65,9 +65,19 @@ final class GhosttyRuntime {
     }
 
     /// Rebuilds the config from Settings. New terminals pick it up; existing ones keep their scrollback cap.
-    @objc private func settingsChanged() {
+    /// Scrollback and other Settings: rewrite the config for new tabs.
+    @objc private func settingsChanged() { reloadConfig(updateSurfaces: false) }
+
+    /// Rewrites the config and applies it. With `updateSurfaces`, open terminals pick it up too
+    /// (theme colors, font), without restarting what runs in them.
+    func reloadConfig(updateSurfaces: Bool) {
         guard let app, let newConfig = Self.loadConfig() else { return }
         ghostty_app_update_config(app, newConfig)
+        if updateSurfaces {
+            for tab in WorkspaceStore.shared.allTabs {
+                if let surface = tab.surface.surface { ghostty_surface_update_config(surface, newConfig) }
+            }
+        }
         if let old = config { ghostty_config_free(old) }
         config = newConfig
     }

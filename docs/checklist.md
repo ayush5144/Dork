@@ -19,8 +19,9 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names follow the active tab's title like cmux until renamed. Closing the last tab closes the workspace.
 - [x] **Mac memory stat bar and memory by app**: system memory bar (pressure, swap) above the Claude sessions bar; Agents → All apps lists every app by memory.
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
-- [ ] **Font and theme settings** (Settings → Appearance): font family and size, a few built-in themes (Dork dark first). One theme drives the whole window and the terminal colors (`Theme.swift` + `terminal.conf`).
+- [x] **Font and theme settings** (Settings → Appearance): six themes (Dork, Forest, Ember, Rose, Ocean, Graphite), terminal font and size. One theme drives the whole window and the terminal colors (`Theme.swift` + `terminal.conf`), applied live.
   - The Dock icon follows the theme while Dork runs (`NSApp.applicationIconImage`, the nerd's glasses in the theme's accent). Finder and Launchpad keep the bundled icon: changing it would modify the signed app bundle.
+- [x] **Clear History**: by range (last hour … all time, custom) from History, and automatically after an age (Settings → Claude). Moves to the Trash; running sessions kept.
 - [x] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
 - [x] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:
   - A `claude` shim in `~/.dork/bin`, first on `PATH` in Dork shells, starts the real Claude with an extra `--settings` file holding Dork's hooks. The user's own Claude settings are never edited.
@@ -29,7 +30,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 
 - [ ] **Uncommitted-changes marker** on workspace cards (`main*`). Running `git status` from the background scan stalled the scan; needs a bounded approach that is proven not to block.
 
-- [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`scripts/make-icon.swift`).
+- [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`Window/IconRenderer.swift`, also used for the themed Dock icon).
 
 ## Later
 

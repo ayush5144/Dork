@@ -177,3 +177,14 @@
 - MemoryMeterView: more space between each bar and its caption; rows 60 pt
 - checklist.md: font and theme item now covers Settings → Appearance and a theme-colored Dock icon
 
+## 2026-11-21 — Themes and Appearance settings; Clear History; no divider in the right panel
+
+- Theme.swift: ThemePalette (six themes), every color read from the current palette; ThemedSegmentedControl, ThemedRowView; stray colors moved in
+- Appearance.swift (live apply, window rebuild, Dock icon); IconRenderer.swift replaces scripts/make-icon.swift (`Dork render-icon`)
+- TerminalConfigFile/GhosttyRuntime: theme colors and font in terminal.conf, applied to open terminals
+- Settings: Appearance pane (theme, font, size); Claude → History auto-clear
+- HistoryCleaner.swift + History trash menu (ranges, custom, other folders), moves to the Trash, keeps running sessions
+- RightPanel: divider under the switcher removed, content closer
+- SelfTest: theme and history suites
+- Docs: architecture (right panel, Settings table, themes, icon, clearing History), security #5, checklist, setup, CLAUDE.md
+

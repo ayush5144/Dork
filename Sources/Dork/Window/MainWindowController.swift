@@ -39,6 +39,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.setFrameAutosaveName(Self.frameName)
         self.init(window: window)
         window.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged), name: Appearance.didChange, object: nil)
         // Panel toggles live in the real title bar so they stay clickable when the panels are hidden.
         addTitlebarButton(symbol: "sidebar.left", tooltip: "Show or Hide Sidebar (⌘B)",
                           action: #selector(MainSplitViewController.toggleWorkspaceSidebar(_:)), side: .leading)
@@ -57,6 +58,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         accessory.view = container
         accessory.layoutAttribute = side
         window?.addTitlebarAccessoryViewController(accessory)
+    }
+
+    /// A new theme: rebuild every view from the new palette, so nothing keeps an old color.
+    /// Terminals (owned by their tabs) move into the new views untouched; the window keeps its frame.
+    @objc private func appearanceChanged() {
+        guard let window else { return }
+        let frame = window.frame
+        window.backgroundColor = Theme.background
+        window.contentViewController = MainSplitViewController()
+        window.setFrame(frame, display: true)
+        // The title-bar buttons live outside the content and are kept: recolor them.
+        for accessory in window.titlebarAccessoryViewControllers {
+            for case let button as NSButton in accessory.view.subviews { button.contentTintColor = Theme.muted }
+        }
+        DispatchQueue.main.async {
+            NSApp.sendAction(#selector(MainSplitViewController.focusTerminal(_:)), to: nil, from: nil)
+        }
     }
 
     /// Closing the window is not quitting: the window hides, Dork stays in the Dock, and every shell and

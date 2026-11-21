@@ -486,7 +486,7 @@ final class MemoryMeterView: NSView {
 
         // Mac memory: a rounded fill, both ends round.
         let systemBar = track(32)
-        NSColor(white: 1, alpha: 0.07).setFill()
+        Theme.track.setFill()
         pill(systemBar).fill()
         let systemWidth = systemBar.width * min(1, systemFraction)
         if systemWidth > 0 {
@@ -496,7 +496,7 @@ final class MemoryMeterView: NSView {
 
         // Claude sessions: active then stale, drawn inside one rounded shape so both outer ends are round.
         let claudeBar = track(Self.rowHeight + 28)
-        NSColor(white: 1, alpha: 0.07).setFill()
+        Theme.track.setFill()
         pill(claudeBar).fill()
         let activeWidth = claudeBar.width * min(1, activeFraction)
         let staleWidth = min(claudeBar.width - activeWidth, claudeBar.width * staleFraction)
