@@ -13,7 +13,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
   - Uses the session's own account (`CLAUDE_CONFIG_DIR`) and folder.
 - [x] **Memory guardrail** (setting: on/off and a limit, default 6 GB).
   - When all Claude sessions together pass the limit: one macOS notification and a banner in Agents with Close stale. Once per crossing, not repeatedly.
-- [ ] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
+- [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
 - [ ] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
 - [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
 - [ ] **Font and theme settings**: font family and size, a few built-in themes (Dork dark first).

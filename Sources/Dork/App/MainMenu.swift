@@ -36,6 +36,10 @@ enum MainMenu {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         item(edit, "Clear Screen", #selector(Split.clearScreen(_:)), "k")
+        edit.addItem(.separator())
+        item(edit, "Find…", #selector(Split.findInTerminal(_:)), "f")
+        item(edit, "Find Next", #selector(Split.findNextInTerminal(_:)), "g")
+        item(edit, "Find Previous", #selector(Split.findPreviousInTerminal(_:)), "g", [.command, .shift])
 
         let view = submenu(in: bar, title: "View")
         item(view, "Command Palette…", #selector(Split.showCommandPalette(_:)), "p", [.command, .shift])

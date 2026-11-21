@@ -56,8 +56,11 @@ Defined once, in `App/MainMenu.swift`.
 | Hide sidebar / right panel | ⌘B / ⌘\ |
 | Command palette | ⇧⌘P |
 | Clear screen | ⌘K |
+| Find in terminal / next / previous | ⌘F / ⌘G / ⇧⌘G (Return / ⇧Return in the bar, Esc closes) |
 | Font bigger / smaller / reset | ⌘+ / ⌘- / ⌘0 |
 | Settings | ⌘, |
+
+**Find in terminal** (⌘F) opens a bar at the top right of the terminal. It uses libghostty's own search: matches are highlighted in the scrollback, the bar shows "3 of 12", and switching tabs ends the search.
 
 Closing a tab, workspace or the app asks first when something other than an idle shell is running.
 

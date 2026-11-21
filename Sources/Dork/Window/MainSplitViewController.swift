@@ -187,6 +187,10 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
 
     // MARK: Terminal
 
+    @objc func findInTerminal(_ sender: Any?) { terminalArea.showSearch() }
+    @objc func findNextInTerminal(_ sender: Any?) { terminalArea.findNext() }
+    @objc func findPreviousInTerminal(_ sender: Any?) { terminalArea.findPrevious() }
+
     @objc func clearScreen(_ sender: Any?) { WorkspaceStore.shared.activeTab?.surface.performBinding("clear_screen") }
     @objc func increaseFontSize(_ sender: Any?) { WorkspaceStore.shared.activeTab?.surface.performBinding("increase_font_size:1") }
     @objc func decreaseFontSize(_ sender: Any?) { WorkspaceStore.shared.activeTab?.surface.performBinding("decrease_font_size:1") }
@@ -223,6 +227,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Toggle Sidebar", "⌘B") { [weak self] in self?.toggleWorkspaceSidebar(nil) },
             .init("Toggle Right Panel", "⌘\\") { [weak self] in self?.toggleRightPanel(nil) },
             .init("Clear Screen", "⌘K") { [weak self] in self?.clearScreen(nil) },
+            .init("Find in Terminal", "⌘F") { [weak self] in self?.findInTerminal(nil) },
             .init("Settings…", "⌘,") { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) },
         ]
         for (index, workspace) in store.workspaces.enumerated() {
@@ -244,6 +249,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         let store = WorkspaceStore.shared
         switch menuItem.action {
         case #selector(closeTab(_:)), #selector(clearScreen(_:)), #selector(increaseFontSize(_:)),
+             #selector(findInTerminal(_:)), #selector(findNextInTerminal(_:)), #selector(findPreviousInTerminal(_:)),
              #selector(decreaseFontSize(_:)), #selector(resetFontSize(_:)):
             return store.activeTab != nil
         case #selector(nextTab(_:)), #selector(previousTab(_:)), #selector(moveTabLeft(_:)), #selector(moveTabRight(_:)):

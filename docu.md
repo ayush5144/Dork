@@ -86,3 +86,8 @@
 - ViewDump kept as a debug-only developer tool
 - architecture.md: new Settings section; checklist.md: first three items done; CLAUDE.md: --dump-views
 
+## 2026-11-21 — Find in terminal
+
+- TerminalSearchBar and search events from libghostty (start, end, total, selected); ⌘F / ⌘G / ⇧⌘G in the Edit menu and palette
+- architecture.md: shortcuts and a Find in terminal note; checklist.md: item done
+

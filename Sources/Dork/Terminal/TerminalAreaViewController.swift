@@ -10,6 +10,9 @@ final class TerminalAreaViewController: NSViewController {
     private let container = NSView()
     private let emptyState = NSStackView()
     private var shownTabID: UUID?
+    private let searchBar = TerminalSearchBar()
+    private var searchTotal: Int?
+    private var searchSelected: Int?
 
     override func loadView() {
         let root = FilledView(Theme.background)
@@ -26,7 +29,12 @@ final class TerminalAreaViewController: NSViewController {
         for view in [message, hint, button] { emptyState.addArrangedSubview(view) }
 
         workspaceTitle.alignment = .center
-        for view in [workspaceTitle, tabBar, container, emptyState] {
+        searchBar.isHidden = true
+        searchBar.onChange = { [weak self] text in self?.search(text) }
+        searchBar.onNext = { [weak self] in self?.findNext() }
+        searchBar.onPrevious = { [weak self] in self?.findPrevious() }
+        searchBar.onClose = { [weak self] in self?.closeSearch() }
+        for view in [workspaceTitle, tabBar, container, emptyState, searchBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -44,6 +52,8 @@ final class TerminalAreaViewController: NSViewController {
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            searchBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            searchBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             emptyState.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
@@ -85,13 +95,72 @@ final class TerminalAreaViewController: NSViewController {
         }
         emptyState.isHidden = active != nil
         if active?.id != shownTabID {
+            // Search belongs to one terminal: switching tabs ends it.
+            if !searchBar.isHidden, let previous = shownTabID.flatMap(store.tab(id:)) { previous.surface.performBinding("end_search") }
+            searchBar.isHidden = true
             shownTabID = active?.id
+            wireSearch(active)
             focusTerminal()
         }
     }
 
     func setPreferredTabWidth(_ width: CGFloat) {
         tabBar.preferredTabWidth = max(140, width)
+    }
+
+    // MARK: Find in terminal
+
+    private func wireSearch(_ tab: Tab?) {
+        guard let surface = tab?.surface else { return }
+        surface.onSearchStart = { [weak self] needle in
+            guard let self else { return }
+            if self.searchBar.isHidden { self.searchBar.isHidden = false; self.searchBar.focus() }
+            if !needle.isEmpty { self.searchBar.text = needle }
+        }
+        surface.onSearchEnd = { [weak self] in
+            self?.searchBar.isHidden = true
+        }
+        surface.onSearchTotal = { [weak self] total in
+            guard let self else { return }
+            self.searchTotal = total
+            self.searchBar.showCount(total: total, selected: self.searchSelected)
+        }
+        surface.onSearchSelected = { [weak self] selected in
+            guard let self else { return }
+            self.searchSelected = selected
+            self.searchBar.showCount(total: self.searchTotal, selected: selected)
+        }
+    }
+
+    /// ⌘F: shows the search bar, keeping the last text so ⌘F, Return repeats a search.
+    func showSearch() {
+        guard WorkspaceStore.shared.activeTab != nil else { return }
+        searchBar.isHidden = false
+        searchBar.focus()
+        if !searchBar.text.isEmpty { search(searchBar.text) }
+    }
+
+    private func search(_ text: String) {
+        searchTotal = nil
+        searchSelected = nil
+        searchBar.showCount(total: nil, selected: nil)
+        WorkspaceStore.shared.activeTab?.surface.performBinding("search:" + text)
+    }
+
+    func findNext() {
+        if searchBar.isHidden { showSearch(); return }
+        WorkspaceStore.shared.activeTab?.surface.performBinding("navigate_search:next")
+    }
+
+    func findPrevious() {
+        if searchBar.isHidden { showSearch(); return }
+        WorkspaceStore.shared.activeTab?.surface.performBinding("navigate_search:previous")
+    }
+
+    func closeSearch() {
+        WorkspaceStore.shared.activeTab?.surface.performBinding("end_search")
+        searchBar.isHidden = true
+        focusTerminal()
     }
 
     /// Gives keyboard focus to the visible terminal.

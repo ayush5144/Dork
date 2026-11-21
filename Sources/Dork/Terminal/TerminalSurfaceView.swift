@@ -17,6 +17,11 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     var onUserInput: (() -> Void)?
     var onFocus: (() -> Void)?
     var onProcessExit: (() -> Void)?
+    /// Find in terminal: started (with the text, possibly empty), ended, total matches, selected match (0-based, -1 none).
+    var onSearchStart: ((String) -> Void)?
+    var onSearchEnd: (() -> Void)?
+    var onSearchTotal: ((Int) -> Void)?
+    var onSearchSelected: ((Int) -> Void)?
 
     private var markedText = NSMutableAttributedString()
     /// Non-nil only while handling keyDown; collects text the input method commits.
@@ -81,6 +86,10 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     func didReceiveNotification(title: String, body: String) { onNotification?(title, body) }
     func bellDidRing() { onBell?() }
     func processDidExit() { onProcessExit?() }
+    func searchDidStart(_ needle: String) { onSearchStart?(needle) }
+    func searchDidEnd() { onSearchEnd?() }
+    func searchTotalDidChange(_ total: Int) { onSearchTotal?(total) }
+    func searchSelectionDidChange(_ index: Int) { onSearchSelected?(index) }
 
     /// True if closing this terminal would kill something other than an idle shell.
     var needsConfirmBeforeClosing: Bool {

@@ -109,6 +109,21 @@ final class GhosttyRuntime {
             let body = note.body.map { String(cString: $0) } ?? ""
             onMain(token) { $0.didReceiveNotification(title: title, body: body) }
             return true
+        case GHOSTTY_ACTION_START_SEARCH:
+            let needle = action.action.start_search.needle.map { String(cString: $0) } ?? ""
+            onMain(token) { $0.searchDidStart(needle) }
+            return true
+        case GHOSTTY_ACTION_END_SEARCH:
+            onMain(token) { $0.searchDidEnd() }
+            return true
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            let total = Int(action.action.search_total.total)
+            onMain(token) { $0.searchTotalDidChange(total) }
+            return true
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            let selected = Int(action.action.search_selected.selected)
+            onMain(token) { $0.searchSelectionDidChange(selected) }
+            return true
         case GHOSTTY_ACTION_RING_BELL:
             onMain(token) { $0.bellDidRing() }
             return true
