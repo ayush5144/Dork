@@ -142,10 +142,14 @@ final class GhosttyRuntime {
             let link = action.action.open_url
             guard let raw = link.url else { return false }
             let text = String(decoding: UnsafeRawBufferPointer(start: raw, count: Int(link.len)), as: UTF8.self)
-            // Links a program wrote as OSC 8 hyperlinks (the visible text may differ from the target)
-            // and links of unknown origin are untrusted; links Dork found in visible text are not.
-            let trusted = link.kind == GHOSTTY_ACTION_OPEN_URL_KIND_TEXT || link.kind == GHOSTTY_ACTION_OPEN_URL_KIND_HTML
-            onMain(token) { $0.open(link: text, trusted: trusted) }
+            // The engine reports links it found in the visible text as "unknown" (paths already
+            // resolved against the shell's folder), and links a program wrote as OSC 8.
+            let source: TerminalSurfaceView.LinkSource = switch link.kind {
+            case GHOSTTY_ACTION_OPEN_URL_KIND_OSC8: .program
+            case GHOSTTY_ACTION_OPEN_URL_KIND_TEXT, GHOSTTY_ACTION_OPEN_URL_KIND_HTML: .trusted
+            default: .shown
+            }
+            onMain(token) { $0.open(link: text, source: source) }
             return true
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             let shape = action.action.mouse_shape

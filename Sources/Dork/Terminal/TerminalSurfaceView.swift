@@ -133,13 +133,42 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     /// Untrusted links (a program's OSC 8 hyperlinks, whose target can differ from the text shown) go
     /// through Ghostty's own rules (`FromGhostty/UntrustedURL.swift`, compiled from vendor/ghostty):
     /// web and mail links open, local files only if they can't run code, other schemes after asking.
-    func open(link text: String, trusted: Bool) {
-        if !trusted {
+    enum LinkSource {
+        /// Found by the engine in the visible text (reported as kind "unknown").
+        case shown
+        /// An OSC 8 hyperlink a program wrote; its target can differ from the text shown.
+        case program
+        /// Text the engine itself asks to open (not from terminal output).
+        case trusted
+    }
+
+    /// Like Ghostty's app: links with a scheme, and program links, are checked as written; a path
+    /// shown in the text becomes a `file://` URL first (relative to the shell's folder, `:line`
+    /// dropped). Both then go through Ghostty's rules, so images, videos, documents and folders
+    /// open while apps and scripts are blocked.
+    func open(link text: String, source: LinkSource) {
+        switch source {
+        case .trusted:
+            if let url = Self.url(forLink: text, relativeTo: currentDirectory) { Self.launch(url) }
+        case .program:
             openUntrusted(text)
-            return
+        case .shown:
+            openUntrusted(Self.untrustedTarget(forShown: text, relativeTo: currentDirectory))
         }
-        guard let url = Self.url(forLink: text, relativeTo: currentDirectory) else { return }
-        Self.launch(url)
+    }
+
+    /// What a link shown in the text is checked as: itself if it has a scheme (or suspicious
+    /// characters, so the check rejects it), else the file URL of the path.
+    nonisolated static func untrustedTarget(forShown text: String, relativeTo directory: String?) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if UntrustedURL.containsUnsafeCharacters(trimmed) { return trimmed }
+        var path = (trimmed as NSString).expandingTildeInPath
+        if !path.hasPrefix("/"), let directory { path = (directory as NSString).appendingPathComponent(path) }
+        let file = URL(fileURLWithPath: stripLineNumber(path)).standardizedFileURL
+        // An existing file wins over a "scheme": `notes.md:12` is a file and line, not a `notes.md:` link.
+        if FileManager.default.fileExists(atPath: file.path) { return file.absoluteString }
+        if URL(string: trimmed)?.scheme != nil { return trimmed }
+        return file.absoluteString
     }
 
     private static func launch(_ url: URL) {
@@ -180,7 +209,16 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     #if DEBUG
     /// For self-tests: what an untrusted link would do, without opening anything.
     static func untrustedDecision(_ text: String) -> String {
-        switch UntrustedURL(text).decision {
+        decision(UntrustedURL(text))
+    }
+
+    /// What ⌘-clicking this text, shown in a terminal in `directory`, would do.
+    static func shownDecision(_ text: String, in directory: String?) -> String {
+        decision(UntrustedURL(untrustedTarget(forShown: text, relativeTo: directory)))
+    }
+
+    private static func decision(_ target: UntrustedURL) -> String {
+        switch target.decision {
         case .allow: "open"
         case .confirm: "ask"
         case .deny: "block"

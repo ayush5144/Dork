@@ -398,15 +398,20 @@ enum SelfTest {
         let typed = dir.appendingPathComponent("paste-typed.txt")
         try? FileManager.default.removeItem(at: typed)
 
+        // Lines like Claude's: "- 9:16: ~/…/portrait-sheet.jpg", pointing at a real image.
+        let sheet = dir.appendingPathComponent("renders/portrait-sheet.jpg")
+        try? FileManager.default.createDirectory(at: sheet.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: sheet)
+        let shownPath = "~/" + sheet.path.dropFirst(NSHomeDirectory().count + 1)
         at(2.5) {
-            store.activeTab?.surface.performBinding("text:for i in $(seq 80); do echo https://example.com/dork-link-test; done\\r")
+            store.activeTab?.surface.performBinding("text:for i in $(seq 80); do echo '- 9:16: \(shownPath)'; done\\r")
         }
         at(4.5) {
             guard let view = store.activeTab?.surface, let surface = view.surface, let window = view.window else { return }
             let size = ghostty_surface_size(surface)
             let scale = window.backingScaleFactor
             // A point well inside the link text, in the middle row of the screen.
-            let point = NSPoint(x: 14 + CGFloat(size.cell_width_px) / scale * 8, y: view.bounds.height / 2)
+            let point = NSPoint(x: 14 + CGFloat(size.cell_width_px) / scale * 14, y: view.bounds.height / 2)
             let location = view.convert(point, to: nil)
             let windowNumber = window.windowNumber
             func mouse(_ type: NSEvent.EventType) -> NSEvent {
@@ -416,14 +421,16 @@ enum SelfTest {
             view.mouseMoved(with: mouse(.mouseMoved))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 MainActor.assumeIsolated {
-                    check("1 pointer over a link with ⌘", view.currentCursor == .pointingHand, "hand: \(view.currentCursor == .pointingHand)")
+                    check("1 pointer over a path with ⌘", view.currentCursor == .pointingHand, "hand: \(view.currentCursor == .pointingHand)")
                     view.mouseDown(with: mouse(.leftMouseDown))
                     view.mouseUp(with: mouse(.leftMouseUp))
                 }
             }
         }
         at(6.5) {
-            check("2 ⌘-click opens the link", opened?.absoluteString == "https://example.com/dork-link-test", opened?.absoluteString ?? "nothing opened")
+            check("2 ⌘-click on an image path opens the image", opened?.standardizedFileURL.path == sheet.standardizedFileURL.path,
+                  opened?.path ?? "nothing opened")
+            try? FileManager.default.removeItem(at: sheet.deletingLastPathComponent())
             let here = FileManager.default.currentDirectoryPath
             func link(_ text: String, in dir: String? = nil) -> String {
                 TerminalSurfaceView.url(forLink: text, relativeTo: dir)?.absoluteString ?? "nil"
@@ -452,6 +459,25 @@ enum SelfTest {
             let off = untrusted.filter { TerminalSurfaceView.untrustedDecision($0.0) != $0.1 }.map { "\($0.0) → \(TerminalSurfaceView.untrustedDecision($0.0))" }
             check("2 program links: web opens, apps and programs blocked, other schemes ask", off.isEmpty,
                   off.isEmpty ? "\(untrusted.count) cases right" : off.joined(separator: "; "))
+            // Paths shown in the text (the engine reports them as kind "unknown").
+            let image = dir.appendingPathComponent("link test.jpg")
+            try? Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: image)
+            let shown: [(String, String?, String)] = [
+                (image.path, nil, "open"),
+                ("~/" + image.path.dropFirst(NSHomeDirectory().count + 1), nil, "open"),
+                ("link test.jpg", dir.path, "open"),
+                ("Package.swift:12:5", here, "open"),
+                ("Sources", here, "open"),
+                ("https://example.com/x", nil, "open"),
+                ("/System/Applications/Calculator.app", nil, "block"),
+                ("/bin/ls", nil, "block"),
+                ("missing.mp4", here, "block"),
+            ]
+            let bad = shown.filter { TerminalSurfaceView.shownDecision($0.0, in: $0.1) != $0.2 }
+                .map { "\($0.0) → \(TerminalSurfaceView.shownDecision($0.0, in: $0.1))" }
+            check("2 shown paths: images, files, folders open; apps and programs blocked", bad.isEmpty,
+                  bad.isEmpty ? "\(shown.count) cases right" : bad.joined(separator: "; "))
+            try? FileManager.default.removeItem(at: image)
             // ⌘V with only an image: saved as a PNG, its quoted path typed.
             store.activeTab?.surface.performBinding("text:clear; read -r line; printf '%s' \\\"$line\\\" > '\(typed.path)'\\r")
         }

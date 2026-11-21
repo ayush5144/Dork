@@ -204,3 +204,9 @@
 - SelfTest: panes, paste, git suites
 - Docs: architecture (shortcuts, splits, links, pasting, git marker), checklist, roadmap, security (#7, #8), CLAUDE.md
 
+## 2026-11-21 — ⌘-click on file paths fixed
+
+- GhosttyRuntime/TerminalSurfaceView: the engine reports text links as kind "unknown"; paths now become file URLs before Ghostty's check (images, videos, folders open; apps blocked), like Ghostty's app
+- SelfTest paste: ⌘-click a real image path; shown-path cases
+- architecture.md (Links and paths), security.md #7
+
