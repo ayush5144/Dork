@@ -410,7 +410,7 @@ final class MemoryMeterView: NSView {
     private var claudeColor = Theme.accent
 
     /// Height of each half; the system half is on top.
-    static let rowHeight: CGFloat = 56
+    static let rowHeight: CGFloat = 60
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -427,7 +427,7 @@ final class MemoryMeterView: NSView {
             systemTitle.trailingAnchor.constraint(lessThanOrEqualTo: systemValue.leadingAnchor, constant: -8),
             systemDetail.leadingAnchor.constraint(equalTo: systemTitle.leadingAnchor),
             systemDetail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            systemDetail.topAnchor.constraint(equalTo: systemTitle.bottomAnchor, constant: 13),
+            systemDetail.topAnchor.constraint(equalTo: systemTitle.bottomAnchor, constant: 17),
             claudeTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             claudeTitle.topAnchor.constraint(equalTo: topAnchor, constant: Self.rowHeight + 6),
             claudeValue.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
@@ -435,7 +435,7 @@ final class MemoryMeterView: NSView {
             claudeTitle.trailingAnchor.constraint(lessThanOrEqualTo: claudeValue.leadingAnchor, constant: -8),
             claudeDetail.leadingAnchor.constraint(equalTo: claudeTitle.leadingAnchor),
             claudeDetail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            claudeDetail.topAnchor.constraint(equalTo: claudeTitle.bottomAnchor, constant: 13),
+            claudeDetail.topAnchor.constraint(equalTo: claudeTitle.bottomAnchor, constant: 17),
         ])
         toolTip = "Click Mac memory for every app's memory, Claude sessions for your sessions"
     }

@@ -172,3 +172,8 @@
 - SelfTest close: scenarios 5 (two-tab workspace) and 6 (only workspace, then ⌘T)
 - architecture.md (title bar, sidebar) updated
 
+## 2026-11-21 — Memory bar spacing; theme plan recorded
+
+- MemoryMeterView: more space between each bar and its caption; rows 60 pt
+- checklist.md: font and theme item now covers Settings → Appearance and a theme-colored Dock icon
+
