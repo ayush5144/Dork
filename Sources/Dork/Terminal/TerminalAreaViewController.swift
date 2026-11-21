@@ -19,6 +19,9 @@ final class TerminalAreaViewController: NSViewController {
         tabBar.onSelect = { WorkspaceStore.shared.select($0) }
         tabBar.onClose = { [weak self] tab in self?.requestClose(tab) }
         tabBar.onNewTab = { WorkspaceStore.shared.addTab() }
+        tabBar.onRename = { [weak self] tab in self?.rename(tab) }
+        tabBar.onCloseOthers = { [weak self] tab in self?.closeOthers(than: tab) }
+        tabBar.onMove = { tab, index in WorkspaceStore.shared.moveTab(tab, to: index) }
 
         let message = Theme.label("No tabs in this workspace", size: 14, weight: .medium, color: Theme.muted)
         let hint = Theme.label("Press ⌘T to open a new tab", size: 12, color: Theme.faint)
@@ -170,6 +173,39 @@ final class TerminalAreaViewController: NSViewController {
     }
 
     @objc private func newTab() { WorkspaceStore.shared.addTab() }
+
+    /// Names a tab. Leaving the name empty goes back to the title the shell sets.
+    func rename(_ tab: Tab) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Tab"
+        alert.informativeText = "Leave empty to use the title the terminal sets."
+        let field = NSTextField(string: tab.customTitle ?? tab.displayTitle)
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { WorkspaceStore.shared.rename(tab, to: field.stringValue) }
+        }
+    }
+
+    /// Closes every other tab in the workspace, asking once if any of them is busy.
+    func closeOthers(than keep: Tab) {
+        let others = keep.workspace?.tabs.filter { $0.id != keep.id } ?? []
+        let busy = others.filter(\.needsConfirmBeforeClosing)
+        let closeAll = { for tab in others { WorkspaceStore.shared.close(tab) } }
+        guard !busy.isEmpty, let window = view.window else { closeAll(); return }
+        let alert = NSAlert()
+        alert.messageText = "Close \(others.count) other tab\(others.count == 1 ? "" : "s")?"
+        alert.informativeText = "\(busy.count) of them \(busy.count == 1 ? "has" : "have") a running process. Closing ends \(busy.count == 1 ? "it" : "them"). Claude conversations stay saved."
+        alert.addButton(withTitle: "Close Tabs")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { closeAll() }
+        }
+    }
 
     /// Closes a tab, asking first if something other than an idle shell is running in it.
     func requestClose(_ tab: Tab) {

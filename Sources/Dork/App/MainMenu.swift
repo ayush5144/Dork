@@ -28,6 +28,7 @@ enum MainMenu {
         item(file, "Close Tab", #selector(Split.closeTab(_:)), "w")
         item(file, "Close Workspace", #selector(Split.closeWorkspace(_:)), "w", [.command, .shift])
         file.addItem(.separator())
+        item(file, "Rename Tab…", #selector(Split.renameTab(_:)), "")
         item(file, "Rename Workspace…", #selector(Split.renameWorkspace(_:)), "")
 
         let edit = submenu(in: bar, title: "Edit")

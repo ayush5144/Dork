@@ -12,6 +12,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     private let fade = FadeView(color: Theme.panel, direction: .up)
     private static let meterHeight: CGFloat = 64
     private var isUpdatingSelection = false
+    private static let dragType = NSPasteboard.PasteboardType("dev.dork.workspace-row")
 
     override func loadView() {
         let root = FilledView(Theme.panel)
@@ -31,6 +32,10 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(renameClicked)
+        // Drag a card up or down to reorder workspaces.
+        table.registerForDraggedTypes([Self.dragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.draggingDestinationFeedbackStyle = .gap
         let menu = NSMenu()
         menu.delegate = self
         table.menu = menu
@@ -138,6 +143,28 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         }
         view.configure(workspace, index: row, active: isActive(workspace))
         return view
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        let item = NSPasteboardItem()
+        item.setString(String(row), forType: Self.dragType)
+        return item
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        guard info.draggingSource as? NSTableView === table else { return [] }
+        if dropOperation == .on { tableView.setDropRow(row, dropOperation: .above) }
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let text = info.draggingPasteboard.string(forType: Self.dragType), let from = Int(text) else { return false }
+        let to = row > from ? row - 1 : row
+        guard to != from else { return false }
+        WorkspaceStore.shared.moveWorkspace(from: from, to: to)
+        return true
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {

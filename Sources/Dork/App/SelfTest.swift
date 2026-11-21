@@ -1,14 +1,18 @@
 #if DEBUG
 import AppKit
 
-/// Developer tool, debug builds only: `swift run Dork --self-test close out.txt` drives the real
-/// close actions through four scenarios and writes what happened, one line each, ending with PASS or FAIL.
+/// Developer tool, debug builds only: `swift run Dork --self-test <close|organize> out.txt` drives real
+/// actions through a set of scenarios and writes what happened, one line each, ending with PASS or FAIL.
+///
+/// - close: closing tabs and workspaces, and when Dork asks first.
+/// - organize: renaming tabs (and that names are saved), reordering tabs and workspaces.
 @MainActor
 enum SelfTest {
     static func run() {
         let arguments = CommandLine.arguments
-        guard let index = arguments.firstIndex(of: "--self-test"), arguments.indices.contains(index + 2),
-              arguments[index + 1] == "close" else { return }
+        guard let index = arguments.firstIndex(of: "--self-test"), arguments.indices.contains(index + 2) else { return }
+        if arguments[index + 1] == "organize" { organize(output: arguments[index + 2]); return }
+        guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
         var lines: [String] = []
         var failed = false
@@ -59,6 +63,46 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0) // skip the quit question: this is a test run
+        }
+    }
+
+    private static func organize(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                guard let workspace = store.activeWorkspace, let first = workspace.activeTab else { return }
+                let second = store.addTab()!
+                let third = store.addTab()!
+
+                store.rename(first, to: "server")
+                check("rename shows", first.displayTitle == "server", "title: \(first.displayTitle)")
+                store.saveNow()
+                let saved = (try? String(contentsOf: TerminalConfigFile.directory.appendingPathComponent("workspaces.json"), encoding: .utf8)) ?? ""
+                check("rename is saved", saved.contains("\"server\""), "found in workspaces.json: \(saved.contains("\"server\""))")
+                store.rename(first, to: "  ")
+                check("empty name resets", first.customTitle == nil, "custom title: \(first.customTitle ?? "nil")")
+
+                store.moveTab(first, to: 2)
+                let order = workspace.tabs.map { $0 === first ? "1" : $0 === second ? "2" : $0 === third ? "3" : "?" }.joined()
+                check("move tab to end", order == "231", "order: \(order)")
+                store.moveTab(first, to: 0)
+                let back = workspace.tabs.map { $0 === first ? "1" : $0 === second ? "2" : $0 === third ? "3" : "?" }.joined()
+                check("move tab to start", back == "123", "order: \(back)")
+
+                let other = store.addWorkspace(name: "Second")
+                store.moveWorkspace(from: 1, to: 0)
+                check("move workspace up", store.workspaces.first === other, "first: \(store.workspaces.first?.name ?? "-")")
+
+                lines.append(failed ? "FAIL" : "PASS")
+                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                exit(failed ? 1 : 0)
+            }
         }
     }
 }

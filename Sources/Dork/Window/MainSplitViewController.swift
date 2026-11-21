@@ -69,6 +69,10 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         terminalArea.requestClose(tab)
     }
 
+    @objc func renameTab(_ sender: Any?) {
+        if let tab = WorkspaceStore.shared.activeTab { terminalArea.rename(tab) }
+    }
+
     @objc func nextTab(_ sender: Any?) { WorkspaceStore.shared.cycleTab(by: 1) }
     @objc func previousTab(_ sender: Any?) { WorkspaceStore.shared.cycleTab(by: -1) }
 
@@ -217,6 +221,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("New Workspace", "⌘N") { [weak self] in self?.newWorkspace(nil) },
             .init("Open Folder as Workspace…", "⌘O") { [weak self] in self?.openFolderAsWorkspace(nil) },
             .init("Rename Workspace…", "") { [weak self] in self?.renameWorkspace(nil) },
+            .init("Rename Tab…", "") { [weak self] in self?.renameTab(nil) },
             .init("Close Workspace", "⇧⌘W") { [weak self] in self?.closeWorkspace(nil) },
             .init("Show Files", "⇧⌘E") { [weak self] in self?.showFiles(nil) },
             .init("Search Files…", "⌘P") { [weak self] in self?.searchFiles(nil) },
@@ -248,7 +253,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let store = WorkspaceStore.shared
         switch menuItem.action {
-        case #selector(closeTab(_:)), #selector(clearScreen(_:)), #selector(increaseFontSize(_:)),
+        case #selector(closeTab(_:)), #selector(renameTab(_:)), #selector(clearScreen(_:)), #selector(increaseFontSize(_:)),
              #selector(findInTerminal(_:)), #selector(findNextInTerminal(_:)), #selector(findPreviousInTerminal(_:)),
              #selector(decreaseFontSize(_:)), #selector(resetFontSize(_:)):
             return store.activeTab != nil

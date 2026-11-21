@@ -36,7 +36,12 @@ final class Tab {
     }
 
     /// Short name for the tab bar: the shell's title, or the folder name.
+    /// A name the user gave the tab. When set, it replaces the title the shell or program sets.
+    var customTitle: String?
+
+    /// Short name for the tab bar: the user's name, else the shell's title, else the folder name.
     var displayTitle: String {
+        if let customTitle, !customTitle.isEmpty { return customTitle }
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? (cwd as NSString).lastPathComponent : trimmed
     }
@@ -188,6 +193,31 @@ final class WorkspaceStore {
         select(workspace.tabs[(index + offset + count) % count])
     }
 
+    /// Names a tab. An empty name goes back to the title the shell sets.
+    func rename(_ tab: Tab, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        tab.customTitle = trimmed.isEmpty ? nil : trimmed
+        changed()
+    }
+
+    /// Drag to reorder: moves a tab to `index` within its workspace.
+    func moveTab(_ tab: Tab, to index: Int) {
+        guard let workspace = tab.workspace, let from = workspace.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let target = max(0, min(index, workspace.tabs.count - 1))
+        guard target != from else { return }
+        workspace.tabs.remove(at: from)
+        workspace.tabs.insert(tab, at: target)
+        changed()
+    }
+
+    /// Drag to reorder: moves a workspace to `index` in the sidebar.
+    func moveWorkspace(from: Int, to index: Int) {
+        guard workspaces.indices.contains(from) else { return }
+        let workspace = workspaces.remove(at: from)
+        workspaces.insert(workspace, at: max(0, min(index, workspaces.count)))
+        changed()
+    }
+
     func moveTab(_ tab: Tab, by offset: Int) {
         guard let workspace = tab.workspace, let index = workspace.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let target = index + offset
@@ -292,6 +322,8 @@ final class WorkspaceStore {
             var activeTabIndex: Int?
             /// Per tab (same order as `tabDirectories`): the Claude session running in it, if any.
             var tabClaude: [SavedClaude?]?
+            /// Per tab: the name the user gave it, if any.
+            var tabNames: [String?]?
         }
         struct SavedClaude: Codable {
             var sessionID: String?
@@ -322,6 +354,7 @@ final class WorkspaceStore {
                         input = Self.resumeInput(claude)
                     }
                     let tab = Tab(cwd: cwd, initialInput: input)
+                    tab.customTitle = item.tabNames?[safe: index] ?? nil
                     tab.workspace = workspace
                     wire(tab)
                     workspace.tabs.append(tab)
@@ -364,7 +397,8 @@ final class WorkspaceStore {
                     activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID },
                     tabClaude: workspace.tabs.map { tab in
                         tab.agentSession.map { Saved.SavedClaude(sessionID: $0.sessionID, configDirectory: $0.configDirectory, directory: $0.directory) }
-                    }
+                    },
+                    tabNames: workspace.tabs.map(\.customTitle)
                 )
             },
             activeWorkspaceID: activeWorkspaceID

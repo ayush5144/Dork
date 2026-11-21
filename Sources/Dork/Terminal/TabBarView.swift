@@ -10,6 +10,9 @@ final class TabBarView: NSView {
     var onSelect: ((Tab) -> Void)?
     var onClose: ((Tab) -> Void)?
     var onNewTab: (() -> Void)?
+    var onRename: ((Tab) -> Void)?
+    var onCloseOthers: ((Tab) -> Void)?
+    var onMove: ((Tab, Int) -> Void)?
 
     var preferredTabWidth: CGFloat = 200 {
         didSet { if oldValue != preferredTabWidth { needsLayout = true } }
@@ -19,6 +22,7 @@ final class TabBarView: NSView {
     private static let buttonWidth: CGFloat = 36
 
     private var items: [TabItemView] = []
+    private var tabWidth: CGFloat = 0
     private var activeID: UUID?
     private let scroll = HorizontalScrollView()
     private let strip = FlippedView()
@@ -60,6 +64,14 @@ final class TabBarView: NSView {
             let item = TabItemView()
             item.onSelect = { [weak self, weak item] in if let tab = item?.tab { self?.onSelect?(tab) } }
             item.onClose = { [weak self, weak item] in if let tab = item?.tab { self?.onClose?(tab) } }
+            item.onRename = { [weak self, weak item] in if let tab = item?.tab { self?.onRename?(tab) } }
+            item.onCloseOthers = { [weak self, weak item] in if let tab = item?.tab { self?.onCloseOthers?(tab) } }
+            item.onDrag = { [weak self, weak item] windowPoint in
+                guard let self, let tab = item?.tab, self.tabWidth > 0 else { return }
+                // Drag to reorder: the tab moves to whichever slot the pointer is over.
+                let x = self.strip.convert(windowPoint, from: nil).x
+                self.onMove?(tab, Int(x / self.tabWidth))
+            }
             strip.addSubview(item)
             items.append(item)
         }
@@ -79,6 +91,7 @@ final class TabBarView: NSView {
         let room = max(0, bounds.width - Self.buttonWidth)
         let count = CGFloat(max(items.count, 1))
         let width = min(preferredTabWidth, max(Self.minWidth, floor(room / count)))
+        tabWidth = width
         for (index, item) in items.enumerated() {
             item.frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: height)
         }
@@ -140,6 +153,12 @@ final class TabItemView: NSView {
     private(set) var tab: Tab?
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
+    var onRename: (() -> Void)?
+    var onCloseOthers: (() -> Void)?
+    /// Called with the pointer's window location while the tab is dragged.
+    var onDrag: ((NSPoint) -> Void)?
+    private var dragStart: NSPoint?
+    private var isDragging = false
 
     private let icon = Theme.label("", size: 13, color: Theme.muted)
     private let title = Theme.label("", size: 12.5)
@@ -189,7 +208,7 @@ final class TabItemView: NSView {
         title.stringValue = tab.displayTitle
         dot.color = Theme.color(for: state)
         dot.isHidden = !(state == .working || state == .needsYou)
-        toolTip = "\(tab.displayTitle)\n\(Format.path(tab.cwd))"
+        toolTip = "\(tab.displayTitle)\n\(Format.path(tab.cwd))\nDouble-click to rename, drag to reorder"
         setAccessibilityLabel("Tab \(tab.displayTitle), \(state.label)")
         updateAppearance()
     }
@@ -222,7 +241,40 @@ final class TabItemView: NSView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
-    override func mouseDown(with event: NSEvent) { onSelect?() }
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onRename?()
+            return
+        }
+        onSelect?()
+        dragStart = event.locationInWindow
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragStart else { return }
+        // A few points of movement before it counts as a drag, so clicks stay clicks.
+        if !isDragging, abs(event.locationInWindow.x - dragStart.x) < 5 { return }
+        isDragging = true
+        onDrag?(event.locationInWindow)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+        isDragging = false
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Rename Tab…", action: #selector(renameClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Close Tab", action: #selector(closeClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Close Other Tabs", action: #selector(closeOthersClicked), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func renameClicked() { onRename?() }
+    @objc private func closeOthersClicked() { onCloseOthers?() }
     override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { onClose?() } }
 
     @objc private func closeClicked() { onClose?() }

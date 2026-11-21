@@ -14,7 +14,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Memory guardrail** (setting: on/off and a limit, default 6 GB).
   - When all Claude sessions together pass the limit: one macOS notification and a banner in Agents with Close stale. Once per crossing, not repeatedly.
 - [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
-- [ ] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
+- [x] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
 - [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
 - [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names stay the user's (no generated titles). Closing the last tab closes the workspace.
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
@@ -26,6 +26,8 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
   - Works with the user's `claude` shell function because it ends in `command claude`. zsh puts `~/.local/bin` first after `.zshrc`, so Dork re-adds its shim first at the first prompt (zsh only).
 
 - [ ] **Uncommitted-changes marker** on workspace cards (`main*`). Running `git status` from the background scan stalled the scan; needs a bounded approach that is proven not to block.
+
+- [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`scripts/make-icon.swift`).
 
 ## Later
 
