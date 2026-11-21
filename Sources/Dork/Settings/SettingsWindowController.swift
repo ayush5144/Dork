@@ -165,6 +165,10 @@ final class ClaudeSettingsViewController: SettingsPane {
     private var limitPopup: NSPopUpButton?
 
     override func build() {
+        addHeading("Status")
+        let hooks = checkbox("Show exactly what Claude is doing and when it needs you", on: Settings.claudeHooksEnabled, action: #selector(hooksToggled(_:)))
+        addControl(hooks, help: "When Claude starts in a Dork tab, Dork adds a few hooks for that run (\"claude --settings\"). Your own Claude settings are not changed. Applies to Claude sessions started after changing this. Off: Dork estimates state from terminal activity.")
+
         addHeading("Idle sessions")
         let stale = popup(Settings.staleChoicesHours.map { "\($0) hours idle" },
                           selected: Settings.staleChoicesHours.firstIndex(of: Settings.staleAfterHours) ?? 0,
@@ -182,6 +186,11 @@ final class ClaudeSettingsViewController: SettingsPane {
         limitPopup = limit
         addRow("Warn above:", limit,
                help: "All Claude sessions on this Mac together, in Dork and other apps. Dork notifies you once when they pass this and offers to close stale ones.")
+    }
+
+    @objc private func hooksToggled(_ sender: NSButton) {
+        Settings.claudeHooksEnabled = sender.state == .on
+        try? ClaudeHooks.updateSettingsFile()
     }
 
     @objc private func staleChanged(_ sender: NSPopUpButton) {

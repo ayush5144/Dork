@@ -58,17 +58,17 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
 
         // C strings that must stay alive until ghostty_surface_new returns.
         let cwd = strdup(workingDirectory)
-        let envKey = strdup("DORK_TAB_ID")
-        let envValue = strdup(tabID.uuidString)
         let input = initialInput.map { strdup($0) }
+        // DORK_TAB_ID tells Dork which tab a process belongs to; the rest load Dork's zsh setup (ClaudeHooks).
+        let variables = [("DORK_TAB_ID", tabID.uuidString)] + ClaudeHooks.shellEnvironment
+        let cStrings = variables.map { (strdup($0.0), strdup($0.1)) }
         defer {
             free(cwd)
-            free(envKey)
-            free(envValue)
             if let input { free(input) }
+            for (key, value) in cStrings { free(key); free(value) }
         }
 
-        var env = [ghostty_env_var_s(key: envKey, value: envValue)]
+        var env = cStrings.map { ghostty_env_var_s(key: $0.0, value: $0.1) }
         config.working_directory = UnsafePointer(cwd)
         if let input { config.initial_input = UnsafePointer(input) }
         surface = env.withUnsafeMutableBufferPointer { buffer in

@@ -340,9 +340,10 @@ final class WorkspaceRowView: NSTableCellView {
 
     /// One plain sentence about what is happening in the workspace.
     private static func status(for workspace: Workspace, state: AgentState) -> (String, NSColor) {
+        let activity = workspace.claudeActivity
         switch state {
-        case .needsYou: return ("Claude is waiting for your input", Theme.needsYou)
-        case .working: return ("Claude is working", Theme.working)
+        case .needsYou: return (activity ?? "Claude is waiting for your input", Theme.needsYou)
+        case .working: return (activity.map { "Claude · \($0)" } ?? "Claude is working", Theme.working)
         case .stale: return ("Claude is idle · stale", Theme.working)
         case .idle: return ("Claude is idle", Theme.muted)
         case .shell:

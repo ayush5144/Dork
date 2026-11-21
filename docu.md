@@ -121,3 +121,10 @@
 - SelfTest: `organize` suite
 - architecture.md (Center, sidebar), checklist.md, CLAUDE.md updated
 
+## 2026-11-21 — Exact Claude state through hooks
+
+- ClaudeHooks: shim (~/.dork/bin/claude), zsh loader (~/.dork/zsh/.zshenv), hook settings (~/.dork/claude-hooks.json), `Dork hook` client, socket server (~/.dork/agent.sock)
+- Tabs carry the hook state; cards show the activity ("Claude · Reading Workspace.swift"); permission requests and "waiting for input" set needs you with a notification
+- Settings → Claude → Status switch; SelfTest `hooks`; debug-only `--hook-log`
+- security.md rules 10–11, architecture.md data sources, states and settings, checklist.md, CLAUDE.md
+

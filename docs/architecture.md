@@ -81,6 +81,7 @@ Settings (⌘,) has three sections, all stored through `Settings/Settings.swift`
 |---|---|---|
 | General · When Dork opens | Reopen Claude sessions: Don't reopen / Ready to resume / Resume automatically | Ready to resume |
 | Terminal · Scrollback | History kept per tab | 20 MB |
+| Claude · Status | Show exactly what Claude is doing and when it needs you (hooks) | On |
 | Claude · Idle sessions | Mark a session stale after | 24 hours idle |
 | Claude · Memory | Warn me when Claude sessions use too much memory; Warn above | On, 6 GB |
 
@@ -92,7 +93,14 @@ Settings (⌘,) has three sections, all stored through `Settings/Settings.swift`
 
 ### Where its data comes from
 
-No Claude Code hooks or config changes are needed. Every 5 seconds, on a background queue, Dork reads (`Agents/AgentMonitor.swift`, `Agents/ProcessScanner.swift`, ~2 ms):
+**Exact state from Claude's hooks** (on by default, Settings → Claude → Status), the way cmux does it, without editing the user's Claude settings (`Agents/ClaudeHooks.swift`):
+
+- Dork tabs' zsh loads `~/.dork/zsh/.zshenv` first (via `ZDOTDIR`), which hands over to the user's own zsh files and keeps `~/.dork/bin` first on PATH at every prompt. This works with a `claude` shell function as long as it ends in `command claude`.
+- `~/.dork/bin/claude` starts the real Claude with `--settings ~/.dork/claude-hooks.json` inside Dork tabs (subcommands like `claude mcp` pass straight through).
+- The hooks (SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, Notification, Stop, SessionEnd) run `Dork hook`, which sends one line to `~/.dork/agent.sock` and exits. Dork maps them to working (with an activity such as "Reading Workspace.swift"), needs you (permission requests and "waiting for input", with a notification) and idle.
+- Sessions started before hooks were on, or in other apps, fall back to the estimates below.
+
+**Estimates from the process table**, for every Claude session on the Mac. Every 5 seconds, on a background queue, Dork reads (`Agents/AgentMonitor.swift`, `Agents/ProcessScanner.swift`, ~2 ms):
 
 1. **The process table:** every Claude process attached to a terminal, in any app, with its memory (the Claude process plus its helpers, such as MCP servers) and start time.
 2. **`DORK_TAB_ID`:** each Dork tab's shell gets this variable, and Claude inherits it, so Dork knows which tab a session runs in.
@@ -105,8 +113,8 @@ No Claude Code hooks or config changes are needed. Every 5 seconds, on a backgro
 
 | State | Meaning | Detected by |
 |---|---|---|
-| Working | Claude is printing | Terminal output in the last 4 seconds |
-| Needs you | Claude asked for attention | Desktop notification or bell while the tab was not in front; cleared when you view or type in the tab |
+| Working | Claude is working | Hooks: UserPromptSubmit / PreToolUse. Estimate: terminal output in the last 4 seconds |
+| Needs you | Claude is waiting for you | Hooks: PermissionRequest / Notification. Estimate: desktop notification or bell while the tab was not in front. Cleared when you type in the tab or Claude continues |
 | Idle | Nothing happening | Neither of the above |
 | Stale | Idle longer than the setting (default 24 h) | Last terminal input/output |
 | Closed · saved | Dork ended the process; the conversation is on disk | Agents panel |

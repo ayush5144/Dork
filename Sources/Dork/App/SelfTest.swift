@@ -12,6 +12,7 @@ enum SelfTest {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--self-test"), arguments.indices.contains(index + 2) else { return }
         if arguments[index + 1] == "organize" { organize(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "hooks" { hooks(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
         var lines: [String] = []
@@ -63,6 +64,70 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0) // skip the quit question: this is a test run
+        }
+    }
+
+    /// Sends real `Dork hook` messages (as Claude would) and checks the tab's state follows.
+    private static func hooks(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func send(_ json: String, tab: Tab) {
+            let process = Process()
+            process.executableURL = Bundle.main.executableURL
+            process.arguments = ["hook"]
+            process.environment = ["DORK_TAB_ID": tab.id.uuidString, "HOME": NSHomeDirectory()]
+            let input = Pipe()
+            process.standardInput = input
+            try? process.run()
+            input.fileHandleForWriting.write(Data(json.utf8))
+            try? input.fileHandleForWriting.close()
+            process.waitUntilExit()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                let fm = FileManager.default
+                let shim = ClaudeHooks.binDirectory.appendingPathComponent("claude").path
+                check("shim installed", fm.isExecutableFile(atPath: shim), shim)
+                check("zsh loader installed", fm.fileExists(atPath: ClaudeHooks.zshDirectory.appendingPathComponent(".zshenv").path), "")
+                let settings = (try? String(contentsOf: ClaudeHooks.settingsURL, encoding: .utf8)) ?? ""
+                check("hook settings", settings.contains("PermissionRequest") && settings.contains(" hook"), "\(settings.count) bytes")
+                check("socket private", ((try? fm.attributesOfItem(atPath: ClaudeHooks.socketPath)[.posixPermissions] as? Int) ?? 0) == 0o600, "")
+                guard let tab = store.activeTab else { return }
+                send(#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Read","tool_input":{"file_path":"/x/Workspace.swift"}}"#, tab: tab)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    MainActor.assumeIsolated {
+                        check("working with activity", tab.claudeHook?.phase == .working && tab.claudeActivity == "Reading Workspace.swift",
+                              "activity: \(tab.claudeActivity ?? "nil")")
+                        send(#"{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Remove build folder"}}"#, tab: tab)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            MainActor.assumeIsolated {
+                                check("needs you", tab.agentState == .needsYou, "state: \(tab.agentState.label), activity: \(tab.claudeActivity ?? "nil")")
+                                send(#"{"hook_event_name":"Stop","session_id":"s1"}"#, tab: tab)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    MainActor.assumeIsolated {
+                                        check("idle after stop", tab.claudeHook?.phase == .idle, "phase idle: \(tab.claudeHook?.phase == .idle)")
+                                        let prompt = #"{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"SECRET-PROMPT-TEXT"}"#
+                                        send(prompt, tab: tab)
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                            MainActor.assumeIsolated {
+                                                check("prompt not kept", !(tab.claudeActivity ?? "").contains("SECRET"), "activity: \(tab.claudeActivity ?? "nil")")
+                                                lines.append(failed ? "FAIL" : "PASS")
+                                                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                                                exit(failed ? 1 : 0)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

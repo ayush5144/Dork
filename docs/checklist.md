@@ -20,7 +20,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
 - [ ] **Font and theme settings**: font family and size, a few built-in themes (Dork dark first).
 - [x] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
-- [ ] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:
+- [x] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:
   - A `claude` shim in `~/.dork/bin`, first on `PATH` in Dork shells, starts the real Claude with an extra `--settings` file holding Dork's hooks. The user's own Claude settings are never edited.
   - Hooks (Notification, PermissionRequest, Stop, UserPromptSubmit, SessionStart) send one JSON line to Dork over `~/.dork/agent.sock` (`0600`).
   - Works with the user's `claude` shell function because it ends in `command claude`. zsh puts `~/.local/bin` first after `.zshrc`, so Dork re-adds its shim first at the first prompt (zsh only).

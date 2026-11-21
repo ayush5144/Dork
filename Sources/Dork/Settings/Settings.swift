@@ -44,6 +44,13 @@ enum Settings {
         static let restoreSessions = "restoreClaudeSessions"
         static let memoryGuardrail = "memoryGuardrailEnabled"
         static let memoryLimitGB = "memoryLimitGB"
+        static let claudeHooks = "claudeHooksEnabled"
+    }
+
+    /// Exact Claude state through hooks (see ClaudeHooks). On by default.
+    static var claudeHooksEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: Key.claudeHooks) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Key.claudeHooks) }
     }
 
     static var restoreSessions: RestoreSessions {

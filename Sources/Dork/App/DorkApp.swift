@@ -4,6 +4,8 @@ import GhosttyKit
 @main
 struct DorkMain {
     @MainActor static func main() {
+        // `Dork hook` is run by Claude Code's hooks: report the event and exit, no window.
+        if CommandLine.arguments.dropFirst().first == "hook" { ClaudeHooks.runClient() }
         LaunchEnvironment.sanitize()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -29,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         AttentionNotifier.setUp()
+        ClaudeHooks.install()
+        ClaudeHookServer.shared.start { event in WorkspaceStore.shared.handleHook(event) }
         WorkspaceStore.shared.restore()
         AgentMonitor.shared.start()
         openTabFromCommandLine()

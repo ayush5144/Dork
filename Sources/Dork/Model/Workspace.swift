@@ -1,5 +1,15 @@
 import AppKit
 
+/// Claude's exact state in a tab, from its hooks.
+struct ClaudeHookState {
+    enum Phase { case working, needsYou, idle }
+    var phase: Phase = .idle
+    /// "Reading Workspace.swift", "Asking to: Running swift build"...
+    var activity: String?
+    var sessionID: String?
+    var updated = Date()
+}
+
 /// One terminal tab inside a workspace.
 @MainActor
 final class Tab {
@@ -15,6 +25,8 @@ final class Tab {
     /// Text to type once the shell shows its first prompt (for example `claude --resume <id>`).
     /// Typed then, not at launch, so it appears once at the prompt instead of echoed before the shell starts.
     var pendingInput: String?
+    /// What Claude's hooks last reported for this tab (exact state), if hooks are on.
+    var claudeHook: ClaudeHookState?
     /// Set when the shell first reports in (at its first prompt).
     var hasShownPrompt = false
     let createdAt = Date()
@@ -282,6 +294,48 @@ final class WorkspaceStore {
         tab.pendingInput = nil
         let escaped = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\n", with: "\\r")
         tab.surface.performBinding("text:" + escaped)
+    }
+
+    // MARK: Claude hooks
+
+    /// Applies one event from Claude's hooks to its tab.
+    func handleHook(_ event: ClaudeHooks.Event) {
+        guard let id = event.tab.flatMap(UUID.init(uuidString:)), let tab = tab(id: id) else { return }
+        var state = tab.claudeHook ?? ClaudeHookState()
+        state.sessionID = event.session ?? state.sessionID
+        state.updated = Date()
+        switch event.event {
+        case "SessionStart":
+            state.phase = .idle
+            state.activity = nil
+        case "UserPromptSubmit":
+            state.phase = .working
+            state.activity = nil
+            tab.needsAttention = false
+        case "PreToolUse":
+            state.phase = .working
+            state.activity = event.activity
+            tab.needsAttention = false
+        case "PermissionRequest":
+            state.phase = .needsYou
+            state.activity = event.activity.map { "Asking to: \($0)" } ?? "Asking for permission"
+            requestAttention(tab, title: "Claude needs your permission", body: event.activity ?? tab.displayTitle)
+        case "Notification":
+            state.phase = .needsYou
+            state.activity = event.message
+            requestAttention(tab, title: "Claude is waiting for you", body: event.message ?? tab.displayTitle)
+        case "Stop":
+            state.phase = .idle
+            state.activity = nil
+        case "SessionEnd":
+            tab.claudeHook = nil
+            changed(save: false)
+            return
+        default:
+            return
+        }
+        tab.claudeHook = state
+        changed(save: false)
     }
 
     private func requestAttention(_ tab: Tab, title: String, body: String) {

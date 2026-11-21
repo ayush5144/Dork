@@ -8,7 +8,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 
 - `docs/architecture.md`: layers, layout, agent layer, scrollback vs History
 - `docs/performance.md`: rules and budget. A change that breaks them does not ship.
-- `docs/security.md`: never log keystrokes or terminal content; `~/.dork` is `0700`, its files `0600`; no TCP listeners; shells get a clean environment
+- `docs/security.md`: never log keystrokes or terminal content; `~/.dork` is `0700`, its files `0600`; no TCP listeners; shells get a clean environment; Claude hooks never edit the user's Claude settings and never send prompts
 - `docs/roadmap.md`: milestones and current status
 - `docs/checklist.md`: the work queue, in order; tick items as they ship
 
@@ -18,7 +18,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - Build: `swift build`
 - Run: `swift run Dork`
 - App: `scripts/build-app.sh` (add `--install` to copy to /Applications)
-- Self-tests (debug builds only): `swift run Dork --self-test close /tmp/result.txt` (closing tabs and workspaces, when Dork asks) and `--self-test organize` (renaming, reordering). Each writes PASS or FAIL. Run both after touching tabs, workspaces or closing.
+- Self-tests (debug builds only): `swift run Dork --self-test close /tmp/result.txt` (closing tabs and workspaces, when Dork asks) `--self-test organize` (renaming, reordering) and `--self-test hooks` (shim, zsh loader, socket, hook events). Each writes PASS or FAIL. Run both after touching tabs, workspaces or closing.
 - Check layout without screen access (debug builds only): `swift run Dork --dump-views /tmp/dork.png` saves the window as an image after 4 s; combine with `--run "<command>"`
 - Ghostty submodule: `git submodule update --init`; update steps in `docs/setup.md`
 
