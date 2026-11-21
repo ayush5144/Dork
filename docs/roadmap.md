@@ -7,7 +7,7 @@ Each milestone ends with something usable.
 | # | Milestone | Done when |
 |---|---|---|
 | 0 | One native window running zsh on libghostty, GPU-rendered, scrollback cap applied | Claude Code runs smoothly in it, and an Instruments baseline is recorded in [performance.md](performance.md) |
-| 1 | Tabs and splits | Several tabs and splits, hidden ones not drawing (tabs done, splits pending) |
+| 1 | Tabs and splits | Several tabs and splits, hidden ones not drawing |
 | 2 | Left sidebar of workspaces | Workspaces (folder + tabs) persist across relaunch |
 | 3 | Right panel: Files and Find | Live folder tree and ripgrep search |
 | 4 | Agent layer v1 | Per-session state in sidebar and tabs, macOS notification on "needs you", Agents panel with memory tracking and stale closing, History view |
@@ -26,7 +26,8 @@ Each milestone ends with something usable.
 - [x] Ports per workspace (links on workspace cards)
 - [x] Claude Code hooks for exact "needs you" and activity (on by default, never edits the user's Claude settings)
 - [x] Workspace cards like cmux, names following the active tab, find in terminal, session restore, memory guardrail, drag and drop, renaming and reordering
-- [ ] Splits
+- [x] Splits (right and down, focus moving, dragging dividers; not yet saved between launches)
+- [x] ⌘V images and files, ⌘-click links and paths, uncommitted-changes marker
 - [ ] Instruments baseline on a long day of use
 
 The detailed work queue is [checklist.md](checklist.md).

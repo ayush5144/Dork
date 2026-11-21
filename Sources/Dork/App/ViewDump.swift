@@ -19,6 +19,7 @@ enum ViewDump {
             case "agents": #selector(MainSplitViewController.showAgents(_:))
             case "apps": #selector(MainSplitViewController.showAllApps(_:))
             case "history": #selector(MainSplitViewController.showHistory(_:))
+            case "split": #selector(MainSplitViewController.splitRight(_:))
             default: nil
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {

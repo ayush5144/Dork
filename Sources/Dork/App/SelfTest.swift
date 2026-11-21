@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import GhosttyKit
 
 /// Developer tool, debug builds only: `swift run Dork --self-test <close|organize> out.txt` drives real
 /// actions through a set of scenarios and writes what happened, one line each, ending with PASS or FAIL.
@@ -9,6 +10,11 @@ import AppKit
 /// - theme: switching theme live: no view keeps an old color, terminals carry over, terminal colors follow.
 /// - keys: what the program in the terminal receives for Enter, Tab, Escape, Backspace, arrows… with
 ///   modifiers, in normal mode and in the enhanced keyboard mode Claude Code turns on.
+/// - panes: splitting right and down, moving between panes, the tab following its focused pane,
+///   closing panes (asking when busy), a shell exiting closes only its pane.
+/// - paste: ⌘-click on a link (pointer and opening), ⌘V with an image and with copied files.
+///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
+/// - git: the uncommitted-changes check: clean, changed, and a git that hangs (must be cut off).
 /// - history: which conversations a clear picks (time range, folder, running sessions kept). Touches no files.
 @MainActor
 enum SelfTest {
@@ -21,6 +27,9 @@ enum SelfTest {
         if arguments[index + 1] == "window" { window(output: arguments[index + 2]); return }
         if arguments[index + 1] == "theme" { theme(output: arguments[index + 2]); return }
         if arguments[index + 1] == "keys" { keys(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "git" { git(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
         if arguments[index + 1] == "history" { history(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
@@ -369,6 +378,277 @@ enum SelfTest {
                     }
                 }
             }
+        }
+    }
+
+    private static func paste(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        var opened: URL?
+        TerminalSurfaceView.linkOpener = { opened = $0 }
+        let dir = TerminalConfigFile.directory
+        let typed = dir.appendingPathComponent("paste-typed.txt")
+        try? FileManager.default.removeItem(at: typed)
+
+        at(2.5) {
+            store.activeTab?.surface.performBinding("text:for i in $(seq 80); do echo https://example.com/dork-link-test; done\\r")
+        }
+        at(4.5) {
+            guard let view = store.activeTab?.surface, let surface = view.surface, let window = view.window else { return }
+            let size = ghostty_surface_size(surface)
+            let scale = window.backingScaleFactor
+            // A point well inside the link text, in the middle row of the screen.
+            let point = NSPoint(x: 14 + CGFloat(size.cell_width_px) / scale * 8, y: view.bounds.height / 2)
+            let location = view.convert(point, to: nil)
+            let windowNumber = window.windowNumber
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            view.mouseMoved(with: mouse(.mouseMoved))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                MainActor.assumeIsolated {
+                    check("1 pointer over a link with ⌘", view.currentCursor == .pointingHand, "hand: \(view.currentCursor == .pointingHand)")
+                    view.mouseDown(with: mouse(.leftMouseDown))
+                    view.mouseUp(with: mouse(.leftMouseUp))
+                }
+            }
+        }
+        at(6.5) {
+            check("2 ⌘-click opens the link", opened?.absoluteString == "https://example.com/dork-link-test", opened?.absoluteString ?? "nothing opened")
+            let here = FileManager.default.currentDirectoryPath
+            func link(_ text: String, in dir: String? = nil) -> String {
+                TerminalSurfaceView.url(forLink: text, relativeTo: dir)?.absoluteString ?? "nil"
+            }
+            let cases: [(String, String?, String)] = [
+                ("~/dev", nil, URL(fileURLWithPath: NSHomeDirectory() + "/dev").absoluteString),
+                ("github.com/x", nil, "https://github.com/x"),
+                ("mailto:me@example.com", nil, "mailto:me@example.com"),
+                ("Package.swift", here, URL(fileURLWithPath: here + "/Package.swift").absoluteString),
+                ("./Sources", here, URL(fileURLWithPath: here + "/Sources").absoluteString),
+                ("Package.swift:12:5", here, URL(fileURLWithPath: here + "/Package.swift").absoluteString),
+                ("./missing.mp4", here, "nil"),
+            ]
+            let wrong = cases.filter { link($0.0, in: $0.1) != $0.2 }.map { "\($0.0) → \(link($0.0, in: $0.1))" }
+            check("2 link forms (paths, relative paths, line numbers, web, mail)", wrong.isEmpty,
+                  wrong.isEmpty ? "\(cases.count) forms right" : wrong.joined(separator: "; "))
+            // Program-made (OSC 8) links follow Ghostty's rules.
+            let untrusted: [(String, String)] = [
+                ("https://example.com", "open"),
+                ("file://" + here + "/Package.swift", "open"),
+                ("file:///System/Applications/Calculator.app", "block"),
+                ("file:///bin/ls", "block"),
+                ("vscode://file/x", "ask"),
+                ("https://exa\u{202E}mple.com", "block"),
+            ]
+            let off = untrusted.filter { TerminalSurfaceView.untrustedDecision($0.0) != $0.1 }.map { "\($0.0) → \(TerminalSurfaceView.untrustedDecision($0.0))" }
+            check("2 program links: web opens, apps and programs blocked, other schemes ask", off.isEmpty,
+                  off.isEmpty ? "\(untrusted.count) cases right" : off.joined(separator: "; "))
+            // ⌘V with only an image: saved as a PNG, its quoted path typed.
+            store.activeTab?.surface.performBinding("text:clear; read -r line; printf '%s' \\\"$line\\\" > '\(typed.path)'\\r")
+        }
+        at(7.5) {
+            guard let view = store.activeTab?.surface else { return }
+            let board = NSPasteboard(name: NSPasteboard.Name("dev.dork.selftest.\(UUID().uuidString)"))
+            board.clearContents()
+            let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in
+                NSColor.red.setFill(); rect.fill(); return true
+            }
+            let tiff = image.tiffRepresentation!
+            board.setData(NSBitmapImageRep(data: tiff)!.representation(using: .png, properties: [:]), forType: .png)
+            view.paste(from: board)
+            view.performBinding("text:\\r")
+            board.releaseGlobally()
+        }
+        at(9.0) {
+            let text = (try? String(contentsOf: typed, encoding: .utf8)) ?? ""
+            let path = text.trimmingCharacters(in: CharacterSet(charactersIn: "' "))
+            let data = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
+            check("3 ⌘V image types a saved PNG's path", path.contains("/pasted-images/image-") && data.starts(with: [0x89, 0x50, 0x4E, 0x47]),
+                  "typed \(text.isEmpty ? "nothing" : text), PNG: \(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))")
+            if !path.isEmpty { try? FileManager.default.removeItem(atPath: path) }
+            try? FileManager.default.removeItem(at: typed)
+            store.activeTab?.surface.performBinding("text:clear; read -r line; printf '%s' \\\"$line\\\" > '\(typed.path)'\\r")
+        }
+        at(10.5) {
+            guard let view = store.activeTab?.surface else { return }
+            let board = NSPasteboard(name: NSPasteboard.Name("dev.dork.selftest.\(UUID().uuidString)"))
+            board.clearContents()
+            board.writeObjects([URL(fileURLWithPath: "/tmp/a file.txt") as NSURL, URL(fileURLWithPath: "/tmp/b.txt") as NSURL])
+            view.paste(from: board)
+            view.performBinding("text:\\r")
+            board.releaseGlobally()
+        }
+        at(12.0) {
+            let text = (try? String(contentsOf: typed, encoding: .utf8)) ?? ""
+            // (The shell's `read` drops the trailing space Dork types after the paths.)
+            check("4 ⌘V copied files types their paths", text == "'/tmp/a file.txt' '/tmp/b.txt'", "typed \(text)")
+            try? FileManager.default.removeItem(at: typed)
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
+        }
+    }
+
+    private static func panes(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func split() -> MainSplitViewController? {
+            NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
+        }
+        func sheet() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.attachedSheet }
+        func frame(_ pane: Pane) -> NSRect { pane.surface.convert(pane.surface.bounds, to: nil) }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        var first: Pane?, second: Pane?, third: Pane?
+        at(3.0) {
+            guard let tab = store.activeTab else { return }
+            first = tab.focusedPane
+            split()?.splitRight(nil)
+            second = tab.focusedPane
+            check("1 new pane focused", tab.focusedPaneID == second?.id && second?.surface.window?.firstResponder === second?.surface,
+                  "focused new: \(tab.focusedPaneID == second?.id)")
+            split()?.splitDown(nil)
+            third = tab.focusedPane
+        }
+        at(4.5) {
+            guard let tab = store.activeTab, let first, let second, let third else { return }
+            let a = frame(first), b = frame(second), c = frame(third)
+            check("1 split right", b.minX >= a.maxX - 2 && a.width > 100 && b.width > 100 && abs(a.width - b.width) < 4,
+                  "left \(Int(a.width)) wide, right \(Int(b.width)) wide, right starts at \(Int(b.minX)) (left ends \(Int(a.maxX)))")
+            let dimmed = tab.panes.map { tab.paneContainer.isDimmed($0) }
+            check("2 only unfocused panes dimmed", dimmed == [true, true, false], "\(dimmed)")
+            check("2 split down", tab.panes.count == 3 && c.maxY <= b.minY + 2 && abs(c.minX - b.minX) < 2 && abs(c.height - b.height) < 4,
+                  "upper \(Int(b.height)) tall, lower \(Int(c.height)) tall, lower is below: \(c.maxY <= b.minY + 2)")
+        }
+        at(7.0) {
+            guard let tab = store.activeTab, let first, let second, let third else { return }
+            split()?.focusPaneLeft(nil)
+            check("3 ⌥⌘← moves left", tab.focusedPaneID == first.id, "focused first: \(tab.focusedPaneID == first.id)")
+            split()?.nextPane(nil)
+            check("3 ⌘] next pane", tab.focusedPaneID == second.id, "focused second: \(tab.focusedPaneID == second.id)")
+            split()?.previousPane(nil)
+            split()?.previousPane(nil)
+            check("3 ⌘[ wraps around", tab.focusedPaneID == third.id, "focused third: \(tab.focusedPaneID == third.id)")
+            third.surface.performBinding("text:cd /tmp\\r")
+        }
+        at(9.0) {
+            guard let tab = store.activeTab, let first, let third else { return }
+            check("4 tab follows focused pane's folder", tab.cwd.hasSuffix("/tmp") && third.cwd.hasSuffix("/tmp") && first.cwd == NSHomeDirectory(),
+                  "tab: \(tab.cwd), other pane: \(first.cwd)")
+            split()?.focusPaneLeft(nil)
+            check("4 …and switches with focus", tab.cwd == NSHomeDirectory(), "tab: \(tab.cwd)")
+            // Idle pane: ⌘W closes it without asking; the tab stays.
+            split()?.closeTab(nil)
+            check("5 ⌘W closes the idle pane", sheet() == nil && tab.panes.count == 2 && store.activeTab === tab,
+                  "asked: \(sheet() != nil), panes left: \(tab.panes.count)")
+            tab.surface.performBinding("text:sleep 30\\r")
+        }
+        at(11.5) {
+            guard let tab = store.activeTab else { return }
+            split()?.closeTab(nil)
+            let asked = sheet() != nil
+            if let sheet = sheet(), let window = sheet.sheetParent { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            check("6 busy pane asks; Cancel keeps it", asked && tab.panes.count == 2, "asked: \(asked), panes: \(tab.panes.count)")
+            // The other pane's shell exits: only that pane closes.
+            let busy = tab.focusedPane
+            split()?.nextPane(nil)
+            tab.surface.performBinding("text:exit\\r")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                MainActor.assumeIsolated {
+                    check("7 exit closes only its pane", tab.panes.count == 1 && tab.panes.first === busy && store.activeTab === tab,
+                          "panes: \(tab.panes.count), tab open: \(store.activeTab === tab)")
+                    check("7 back to one pane, not dimmed", tab.paneContainer.subviews.first is NSSplitView == false,
+                          "layout: \(type(of: tab.paneContainer.subviews.first!))")
+                    // A theme switch keeps split terminals running and on screen.
+                    Settings.themeID = "ocean"
+                    split()?.splitRight(nil)
+                    Appearance.apply()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        MainActor.assumeIsolated {
+                            let window = NSApp.windows.first { $0.contentViewController is MainSplitViewController }
+                            let onScreen = store.activeTab?.panes.allSatisfy { $0.surface.window === window } ?? false
+                            check("8 theme switch keeps panes", store.activeTab?.panes.count == 2 && onScreen, "panes on screen: \(onScreen)")
+                            Settings.themeID = "dork"
+                            Appearance.apply()
+                            lines.append(failed ? "FAIL" : "PASS")
+                            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                            exit(failed ? 1 : 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Runs on a background queue like the real check, in throwaway repositories.
+    private static func git(output: String) {
+        DispatchQueue.global().async {
+            var lines: [String] = []
+            var failed = false
+            func check(_ name: String, _ ok: Bool, _ detail: String) {
+                lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+                if !ok { failed = true }
+            }
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appendingPathComponent("dork-git-test-\(UUID().uuidString)")
+            let repo = root.appendingPathComponent("repo")
+            try? fm.createDirectory(at: repo, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: root) }
+            func run(_ args: [String]) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: GitChanges.gitPath ?? "/usr/bin/git")
+                p.arguments = ["-C", repo.path, "-c", "user.name=Dork", "-c", "user.email=test@dork.invalid"] + args
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                try? p.run()
+                p.waitUntilExit()
+            }
+            check("git found", GitChanges.gitPath != nil, GitChanges.gitPath ?? "none")
+            guard let git = GitChanges.gitPath else { return }
+            run(["init", "-q"])
+            try? "one\n".write(to: repo.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+            run(["add", "file.txt"])
+            run(["commit", "-q", "-m", "first"])
+            let clean = GitChanges.status(git: git, directory: repo.path, timeout: 3)
+            check("clean repo", clean == false, "\(String(describing: clean))")
+            try? "two\n".write(to: repo.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+            let dirty = GitChanges.status(git: git, directory: repo.path, timeout: 3)
+            check("changed file", dirty == true, "\(String(describing: dirty))")
+            try? "new\n".write(to: repo.appendingPathComponent("untracked.txt"), atomically: true, encoding: .utf8)
+            run(["checkout", "-q", "file.txt"])
+            let untracked = GitChanges.status(git: git, directory: repo.path, timeout: 3)
+            check("only an untracked file", untracked == false, "\(String(describing: untracked)) (untracked files don't count)")
+            // A git that never answers.
+            let stuck = root.appendingPathComponent("stuck-git")
+            try? "#!/bin/sh\nsleep 30\n".write(to: stuck, atomically: true, encoding: .utf8)
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
+            let started = Date()
+            let hung = GitChanges.status(git: stuck.path, directory: repo.path, timeout: 1)
+            let took = Date().timeIntervalSince(started)
+            check("stuck git is cut off", hung == nil && took < 3, String(format: "gave up after %.1f s", took))
+            // The scan's call returns at once even while a check is running.
+            let callStart = Date()
+            _ = GitInfo.read(for: repo.path)
+            let callTook = Date().timeIntervalSince(callStart)
+            check("scan never waits", callTook < 0.05, String(format: "%.1f ms", callTook * 1000))
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
         }
     }
 

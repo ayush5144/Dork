@@ -10,14 +10,19 @@ struct ClaudeHookState {
     var updated = Date()
 }
 
-/// One terminal tab inside a workspace.
+/// One tab inside a workspace: one terminal, or several side by side or stacked (panes).
 @MainActor
 final class Tab {
     let id: UUID
+    /// The focused pane's title and folder (what the tab bar, workspace card and Files follow).
     var title: String
     /// Current directory, reported by the shell. Starts as the directory the tab opened in.
     var cwd: String
-    let surface: TerminalSurfaceView
+    /// How the panes are laid out; `panes` lists them.
+    var tree: PaneTree
+    var focusedPaneID: UUID
+    /// The view showing the panes; the terminal area puts it on screen.
+    let paneContainer = PaneContainerView()
     /// Set when the program in this tab asks for the user (desktop notification or bell)
     /// while the tab is not in front. Cleared when the user looks at or types into it.
     var needsAttention = false
@@ -27,25 +32,30 @@ final class Tab {
     var pendingInput: String?
     /// What Claude's hooks last reported for this tab (exact state), if hooks are on.
     var claudeHook: ClaudeHookState?
-    /// Set when the shell first reports in (at its first prompt).
-    var hasShownPrompt = false
-    let createdAt = Date()
 
-    /// Whether closing this tab should ask first. A shell that hasn't shown its first prompt yet is
-    /// still starting up, not running anything you care about, so it closes without asking. (After 10
-    /// seconds without a prompt, for example without shell integration, the normal check applies.)
-    var needsConfirmBeforeClosing: Bool {
-        if !hasShownPrompt, Date().timeIntervalSince(createdAt) < 10 { return false }
-        return surface.needsConfirmBeforeClosing
-    }
+    var panes: [Pane] { tree.panes }
+    var focusedPane: Pane { panes.first { $0.id == focusedPaneID } ?? panes[0] }
+    /// The focused pane's terminal: where typing, search, ⌘K and inserted paths go.
+    var surface: TerminalSurfaceView { focusedPane.surface }
+    /// Set when the first pane's shell first reports in (at its first prompt).
+    var hasShownPrompt: Bool { panes.first?.hasShownPrompt ?? false }
+
+    /// Whether closing this tab should ask first: true if any pane is running something.
+    var needsConfirmBeforeClosing: Bool { panes.contains { $0.needsConfirmBeforeClosing } }
 
     init(cwd: String, initialInput: String? = nil) {
         id = UUID()
         self.cwd = cwd
         title = (cwd as NSString).lastPathComponent
         pendingInput = initialInput
-        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: id)
+        let first = Pane(cwd: cwd, tabID: id)
+        tree = .pane(first)
+        focusedPaneID = first.id
+        paneContainer.show(tree, focused: first.id)
     }
+
+    /// Redraws the panes after the layout changed.
+    func layoutPanes() { paneContainer.show(tree, focused: focusedPaneID) }
 
     /// Short name for the tab bar: the shell's title, or the folder name.
     /// A name the user gave the tab. When set, it replaces the title the shell or program sets.
@@ -133,7 +143,7 @@ final class WorkspaceStore {
 
     func close(_ workspace: Workspace) {
         guard let index = workspaces.firstIndex(where: { $0.id == workspace.id }) else { return }
-        for tab in workspace.tabs { tab.surface.removeFromSuperview() }
+        for tab in workspace.tabs { tab.paneContainer.removeFromSuperview() }
         workspace.tabs.removeAll()
         workspaces.remove(at: index)
         if activeWorkspaceID == workspace.id {
@@ -193,7 +203,7 @@ final class WorkspaceStore {
 
     func close(_ tab: Tab) {
         guard let workspace = tab.workspace, let index = workspace.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        tab.surface.removeFromSuperview()
+        tab.paneContainer.removeFromSuperview()
         workspace.tabs.remove(at: index)
         if workspace.activeTabID == tab.id {
             // Like browsers: focus the tab to the right, or the new last tab.
@@ -263,29 +273,103 @@ final class WorkspaceStore {
         changed()
     }
 
-    private func wire(_ tab: Tab) {
-        let surface = tab.surface
-        surface.onTitleChange = { [weak self, weak tab] title in
-            guard let tab, tab.title != title else { return }
-            tab.title = title
-            self?.changed(save: false)
+    // MARK: Panes
+
+    /// Splits the focused pane: a new shell in the same folder, to the right (`sideBySide`) or below.
+    @discardableResult
+    func split(_ tab: Tab, sideBySide: Bool) -> Pane {
+        let current = tab.focusedPane
+        let pane = Pane(cwd: current.cwd, tabID: tab.id)
+        tab.tree = tab.tree.splitting(current, with: pane, sideBySide: sideBySide)
+        wire(pane, in: tab)
+        tab.focusedPaneID = pane.id
+        tab.layoutPanes()
+        changed()
+        focus(pane, in: tab)
+        return pane
+    }
+
+    /// Closes one pane. The last pane closes the tab.
+    func close(_ pane: Pane, in tab: Tab) {
+        guard let remaining = tab.tree.removing(pane) else { close(tab); return }
+        let panes = tab.panes
+        let index = panes.firstIndex { $0 === pane } ?? 0
+        tab.tree = remaining
+        pane.surface.removeFromSuperview()
+        if tab.focusedPaneID == pane.id {
+            let left = remaining.panes
+            tab.focusedPaneID = left[max(0, min(index - 1, left.count - 1))].id
         }
+        tab.layoutPanes()
+        paneFocusChanged(tab)
+        if tab.id == activeTab?.id { focus(tab.focusedPane, in: tab) }
+    }
+
+    /// Moves focus to the next/previous pane (`offset`), or to the one in a direction.
+    func focusPane(in tab: Tab, offset: Int) {
+        let panes = tab.panes
+        guard panes.count > 1, let index = panes.firstIndex(where: { $0.id == tab.focusedPaneID }) else { return }
+        focus(panes[(index + offset + panes.count) % panes.count], in: tab)
+    }
+
+    func focusPane(in tab: Tab, toward direction: NSRectEdge) {
+        guard let target = tab.paneContainer.neighbor(of: tab.focusedPane, in: direction, among: tab.panes) else { return }
+        focus(target, in: tab)
+    }
+
+    private func focus(_ pane: Pane, in tab: Tab) {
+        if let window = pane.surface.window { window.makeFirstResponder(pane.surface) }
+        if tab.focusedPaneID != pane.id {
+            tab.focusedPaneID = pane.id
+            paneFocusChanged(tab)
+        }
+    }
+
+    /// The tab follows its focused pane: title, folder, dimming.
+    private func paneFocusChanged(_ tab: Tab) {
+        let pane = tab.focusedPane
+        tab.title = pane.title
+        tab.cwd = pane.cwd
+        tab.paneContainer.setFocused(pane.id, panes: tab.panes)
+        changed()
+    }
+
+    private func wire(_ tab: Tab) {
+        tab.paneContainer.onRatioChange = { [weak tab] id, ratio in
+            guard let tab else { return }
+            tab.tree = tab.tree.settingRatio(ratio, of: id)
+        }
+        for pane in tab.panes { wire(pane, in: tab) }
         // The shell reports its directory at its first prompt: that is when pending input is typed.
         if tab.pendingInput != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak tab] in
                 MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
             }
         }
-        surface.onPwdChange = { [weak self, weak tab] pwd in
-            tab?.hasShownPrompt = true
+    }
+
+    private func wire(_ pane: Pane, in tab: Tab) {
+        let surface = pane.surface
+        surface.onTitleChange = { [weak self, weak tab, weak pane] title in
+            guard let tab, let pane, pane.title != title else { return }
+            pane.title = title
+            guard tab.focusedPaneID == pane.id, tab.title != title else { return }
+            tab.title = title
+            self?.changed(save: false)
+        }
+        surface.onPwdChange = { [weak self, weak tab, weak pane] pwd in
+            guard let tab, let pane else { return }
+            pane.hasShownPrompt = true
             // The shell reports its directory just before drawing the prompt; wait until the line
             // editor is ready, or the terminal echoes the text once on its own.
-            if let tab, tab.pendingInput != nil {
+            if tab.pendingInput != nil, pane === tab.panes.first {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak tab] in
                     MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
                 }
             }
-            guard let tab, tab.cwd != pwd else { return }
+            guard pane.cwd != pwd else { return }
+            pane.cwd = pwd
+            guard tab.focusedPaneID == pane.id else { return }
             tab.cwd = pwd
             self?.changed()
         }
@@ -302,14 +386,19 @@ final class WorkspaceStore {
             tab.needsAttention = false
             self?.changed(save: false)
         }
-        surface.onFocus = { [weak self, weak tab] in
-            guard let tab, tab.needsAttention else { return }
+        surface.onFocus = { [weak self, weak tab, weak pane] in
+            guard let self, let tab, let pane else { return }
+            if tab.focusedPaneID != pane.id {
+                tab.focusedPaneID = pane.id
+                paneFocusChanged(tab)
+            }
+            guard tab.needsAttention else { return }
             tab.needsAttention = false
-            self?.changed(save: false)
+            changed(save: false)
         }
-        surface.onProcessExit = { [weak self, weak tab] in
-            guard let tab else { return }
-            self?.close(tab)
+        surface.onProcessExit = { [weak self, weak tab, weak pane] in
+            guard let tab, let pane else { return }
+            self?.close(pane, in: tab)
         }
     }
 
@@ -318,7 +407,7 @@ final class WorkspaceStore {
         guard let input = tab.pendingInput else { return }
         tab.pendingInput = nil
         let escaped = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\n", with: "\\r")
-        tab.surface.performBinding("text:" + escaped)
+        tab.panes.first?.surface.performBinding("text:" + escaped)
     }
 
     // MARK: Claude hooks

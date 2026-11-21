@@ -74,8 +74,8 @@ final class GhosttyRuntime {
         guard let app, let newConfig = Self.loadConfig() else { return }
         ghostty_app_update_config(app, newConfig)
         if updateSurfaces {
-            for tab in WorkspaceStore.shared.allTabs {
-                if let surface = tab.surface.surface { ghostty_surface_update_config(surface, newConfig) }
+            for pane in WorkspaceStore.shared.allTabs.flatMap(\.panes) {
+                if let surface = pane.surface.surface { ghostty_surface_update_config(surface, newConfig) }
             }
         }
         if let old = config { ghostty_config_free(old) }
@@ -136,6 +136,20 @@ final class GhosttyRuntime {
             return true
         case GHOSTTY_ACTION_RING_BELL:
             onMain(token) { $0.bellDidRing() }
+            return true
+        case GHOSTTY_ACTION_OPEN_URL:
+            // ⌘-click on a link in the terminal.
+            let link = action.action.open_url
+            guard let raw = link.url else { return false }
+            let text = String(decoding: UnsafeRawBufferPointer(start: raw, count: Int(link.len)), as: UTF8.self)
+            // Links a program wrote as OSC 8 hyperlinks (the visible text may differ from the target)
+            // and links of unknown origin are untrusted; links Dork found in visible text are not.
+            let trusted = link.kind == GHOSTTY_ACTION_OPEN_URL_KIND_TEXT || link.kind == GHOSTTY_ACTION_OPEN_URL_KIND_HTML
+            onMain(token) { $0.open(link: text, trusted: trusted) }
+            return true
+        case GHOSTTY_ACTION_MOUSE_SHAPE:
+            let shape = action.action.mouse_shape
+            onMain(token) { $0.setMouseShape(shape) }
             return true
         default:
             return false

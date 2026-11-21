@@ -64,9 +64,38 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
 
     @objc func newClaudeTab(_ sender: Any?) { WorkspaceStore.shared.addTab(initialInput: "claude\n") }
 
+    /// ⌘W: the focused pane first when the tab is split, then the tab.
     @objc func closeTab(_ sender: Any?) {
         guard let tab = WorkspaceStore.shared.activeTab else { return }
-        terminalArea.requestClose(tab)
+        terminalArea.requestCloseFocused(in: tab)
+    }
+
+    // MARK: Panes
+
+    @objc func splitRight(_ sender: Any?) {
+        guard let tab = WorkspaceStore.shared.activeTab else { return }
+        WorkspaceStore.shared.split(tab, sideBySide: true)
+    }
+
+    @objc func splitDown(_ sender: Any?) {
+        guard let tab = WorkspaceStore.shared.activeTab else { return }
+        WorkspaceStore.shared.split(tab, sideBySide: false)
+    }
+
+    @objc func nextPane(_ sender: Any?) {
+        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, offset: 1) }
+    }
+
+    @objc func previousPane(_ sender: Any?) {
+        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, offset: -1) }
+    }
+
+    @objc func focusPaneLeft(_ sender: Any?) {
+        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, toward: .minX) }
+    }
+
+    @objc func focusPaneRight(_ sender: Any?) {
+        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, toward: .maxX) }
     }
 
     @objc func renameTab(_ sender: Any?) {
@@ -232,7 +261,11 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         var commands: [PaletteCommand] = [
             .init("New Tab", "⌘T") { [weak self] in self?.newTab(nil) },
             .init("New Claude Tab", "⌥⌘T") { [weak self] in self?.newClaudeTab(nil) },
-            .init("Close Tab", "⌘W") { [weak self] in self?.closeTab(nil) },
+            .init("Close Tab (or Pane)", "⌘W") { [weak self] in self?.closeTab(nil) },
+            .init("Split Right", "⌘D") { [weak self] in self?.splitRight(nil) },
+            .init("Split Down", "⇧⌘D") { [weak self] in self?.splitDown(nil) },
+            .init("Next Pane", "⌘]") { [weak self] in self?.nextPane(nil) },
+            .init("Previous Pane", "⌘[") { [weak self] in self?.previousPane(nil) },
             .init("New Workspace", "⌘N") { [weak self] in self?.newWorkspace(nil) },
             .init("Open Folder as Workspace…", "⌘O") { [weak self] in self?.openFolderAsWorkspace(nil) },
             .init("Rename Workspace…", "") { [weak self] in self?.renameWorkspace(nil) },

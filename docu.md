@@ -194,3 +194,13 @@
 - SelfTest: keys suite (17 combinations, normal and enhanced keyboard mode)
 - architecture.md (Keyboard), CLAUDE.md (self-tests, convention), checklist.md updated
 
+## 2026-11-21 — Split panes, ⌘V images, ⌘-click links and paths, uncommitted-changes marker
+
+- Model/Panes.swift (Pane, PaneTree, PaneContainerView); Tab holds panes, follows the focused one; WorkspaceStore split/close/focus panes
+- MainMenu/MainSplitViewController: ⌘D, ⇧⌘D, ⌘] ⌘[, ⌥⌘← ⌥⌘→; ⌘W closes the pane first
+- TerminalSurfaceView: open links/paths (relative to the shell's folder), pointer shape, ⌘V images/files; PastedImages.swift
+- FromGhostty/UntrustedURL.swift: Ghostty's link safety rules compiled from the submodule (symlink)
+- GitInfo.swift: GitChanges runs git status off the scan with hard limits
+- SelfTest: panes, paste, git suites
+- Docs: architecture (shortcuts, splits, links, pasting, git marker), checklist, roadmap, security (#7, #8), CLAUDE.md
+

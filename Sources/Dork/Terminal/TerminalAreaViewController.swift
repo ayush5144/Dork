@@ -13,6 +13,7 @@ final class TerminalAreaViewController: NSViewController {
     private let emptyHint = Theme.label("Press ⌘T to open a new tab", size: 12, color: Theme.faint)
     private var emptyButton: NSButton?
     private var shownTabID: UUID?
+    private weak var searchedSurface: TerminalSurfaceView?
     private let searchBar = TerminalSearchBar()
     private var searchTotal: Int?
     private var searchSelected: Int?
@@ -97,12 +98,14 @@ final class TerminalAreaViewController: NSViewController {
         let store = WorkspaceStore.shared
         let active = store.activeTab
         for tab in store.allTabs {
-            let surface = tab.surface
-            if surface.superview !== container {
-                container.addSubview(surface)
-                surface.pin(to: container)
+            let panes = tab.paneContainer
+            if panes.superview !== container {
+                container.addSubview(panes)
+                panes.pin(to: container)
             }
-            surface.setShown(tab.id == active?.id)
+            let shown = tab.id == active?.id
+            panes.isHidden = !shown
+            for pane in tab.panes { pane.surface.setShown(shown) }
         }
         emptyState.isHidden = active != nil
         // Two empty states: a workspace with no tabs, or no workspaces at all.
@@ -110,13 +113,15 @@ final class TerminalAreaViewController: NSViewController {
         emptyMessage.stringValue = noWorkspaces ? "No workspaces" : "No tabs in this workspace"
         emptyHint.stringValue = noWorkspaces ? "Press ⌘N for a new workspace" : "Press ⌘T to open a new tab"
         emptyButton?.title = noWorkspaces ? "New Workspace" : "New Tab"
-        if active?.id != shownTabID {
-            // Search belongs to one terminal: switching tabs ends it.
-            if !searchBar.isHidden, let previous = shownTabID.flatMap(store.tab(id:)) { previous.surface.performBinding("end_search") }
+        if active?.id != shownTabID || active?.surface !== searchedSurface {
+            // Search belongs to one terminal: switching tabs or panes ends it.
+            if !searchBar.isHidden { searchedSurface?.performBinding("end_search") }
             searchBar.isHidden = true
+            let switchedTab = active?.id != shownTabID
             shownTabID = active?.id
+            searchedSurface = active?.surface
             wireSearch(active)
-            focusTerminal()
+            if switchedTab { focusTerminal() }
         }
     }
 
@@ -222,6 +227,24 @@ final class TerminalAreaViewController: NSViewController {
     }
 
     /// Closes a tab, asking first if something other than an idle shell is running in it.
+    /// ⌘W: closes the focused pane when the tab is split, else the tab.
+    func requestCloseFocused(in tab: Tab) {
+        guard tab.panes.count > 1 else { requestClose(tab); return }
+        let pane = tab.focusedPane
+        guard pane.needsConfirmBeforeClosing, let window = view.window else {
+            WorkspaceStore.shared.close(pane, in: tab)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Close this pane?"
+        alert.informativeText = "A process is still running in it. Closing the pane ends the process; Claude conversations stay saved."
+        alert.addButton(withTitle: "Close Pane")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { WorkspaceStore.shared.close(pane, in: tab) }
+        }
+    }
+
     func requestClose(_ tab: Tab) {
         guard tab.needsConfirmBeforeClosing, let window = view.window else {
             WorkspaceStore.shared.close(tab)

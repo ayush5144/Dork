@@ -15,7 +15,10 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
   - When all Claude sessions together pass the limit: one macOS notification and a banner in Agents with Close stale. Once per crossing, not repeatedly.
 - [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
 - [x] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
-- [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
+- [x] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes (⌘] ⌘[ ⌥⌘← ⌥⌘→), drag the divider.
+  - [ ] Save splits between launches; per-pane Claude status when two Claude sessions share a tab.
+- [x] **⌘V images and files**: a copied image is saved and pasted as a path (Claude attaches it); copied files paste as paths.
+- [x] **⌘-click links and paths**: web links, files and folders (relative to the pane's folder) open in their app; program-made links follow Ghostty's safety rules.
 - [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names follow the active tab's title like cmux until renamed. Closing the last tab closes the workspace.
 - [x] **Mac memory stat bar and memory by app**: system memory bar (pressure, swap) above the Claude sessions bar; Agents → All apps lists every app by memory.
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
@@ -29,8 +32,9 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
   - Hooks (Notification, PermissionRequest, Stop, UserPromptSubmit, SessionStart) send one JSON line to Dork over `~/.dork/agent.sock` (`0600`).
   - Works with the user's `claude` shell function because it ends in `command claude`. zsh puts `~/.local/bin` first after `.zshrc`, so Dork re-adds its shim first at the first prompt (zsh only).
 
-- [ ] **Uncommitted-changes marker** on workspace cards (`main*`). Running `git status` from the background scan stalled the scan; needs a bounded approach that is proven not to block.
+- [x] **Uncommitted-changes marker** on workspace cards (`main*`): `git status` off the scan, one at a time, 3 s limit, proven by `--self-test git` (a git that hangs is cut off; the scan never waits).
 
+- [ ] **Later:** notification history; using the Ghostty config (themes, fonts); custom keyboard shortcuts; a command-line tool to control Dork.
 - [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`Window/IconRenderer.swift`, also used for the themed Dock icon).
 
 ## Later

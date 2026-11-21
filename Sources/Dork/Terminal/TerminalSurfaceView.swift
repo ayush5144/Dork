@@ -24,6 +24,9 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     var onSearchSelected: ((Int) -> Void)?
 
     private var markedText = NSMutableAttributedString()
+    private var mouseCursor: NSCursor = .iBeam
+    /// The shell's folder, as last reported; relative paths ⌘-clicked in the output start here.
+    private(set) var currentDirectory: String?
     /// Non-nil only while handling keyDown; collects text the input method commits.
     private var keyTextAccumulator: [String]?
     private var trackingArea: NSTrackingArea?
@@ -37,7 +40,7 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         token = SurfaceRegistry.shared.register(self)
         // Files dropped on the terminal (from Finder or Dork's Files panel) are typed as quoted paths.
-        registerForDraggedTypes([.fileURL, .string])
+        registerForDraggedTypes([.fileURL, .string, .png, .tiff])
         createSurface(workingDirectory: workingDirectory, tabID: tabID, initialInput: initialInput)
     }
 
@@ -84,7 +87,10 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Events from libghostty (main thread)
 
     func titleDidChange(_ title: String) { onTitleChange?(title) }
-    func pwdDidChange(_ pwd: String) { onPwdChange?(pwd) }
+    func pwdDidChange(_ pwd: String) {
+        currentDirectory = pwd
+        onPwdChange?(pwd)
+    }
     func didReceiveNotification(title: String, body: String) { onNotification?(title, body) }
     func bellDidRing() { onBell?() }
     func processDidExit() { onProcessExit?() }
@@ -92,6 +98,130 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     func searchDidEnd() { onSearchEnd?() }
     func searchTotalDidChange(_ total: Int) { onSearchTotal?(total) }
     func searchSelectionDidChange(_ index: Int) { onSearchSelected?(index) }
+
+    /// The pointer libghostty asks for: a hand over a link while ⌘ is held, an I-beam over text…
+    func setMouseShape(_ shape: ghostty_action_mouse_shape_e) {
+        let cursor: NSCursor = switch shape {
+        case GHOSTTY_MOUSE_SHAPE_POINTER: .pointingHand
+        case GHOSTTY_MOUSE_SHAPE_TEXT: .iBeam
+        case GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT: .iBeamCursorForVerticalLayout
+        case GHOSTTY_MOUSE_SHAPE_CROSSHAIR, GHOSTTY_MOUSE_SHAPE_CELL: .crosshair
+        case GHOSTTY_MOUSE_SHAPE_CONTEXT_MENU: .contextualMenu
+        case GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED, GHOSTTY_MOUSE_SHAPE_NO_DROP: .operationNotAllowed
+        case GHOSTTY_MOUSE_SHAPE_GRAB: .openHand
+        case GHOSTTY_MOUSE_SHAPE_GRABBING: .closedHand
+        case GHOSTTY_MOUSE_SHAPE_COPY: .dragCopy
+        case GHOSTTY_MOUSE_SHAPE_ALIAS: .dragLink
+        case GHOSTTY_MOUSE_SHAPE_COL_RESIZE, GHOSTTY_MOUSE_SHAPE_EW_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_E_RESIZE, GHOSTTY_MOUSE_SHAPE_W_RESIZE: .resizeLeftRight
+        case GHOSTTY_MOUSE_SHAPE_ROW_RESIZE, GHOSTTY_MOUSE_SHAPE_NS_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_N_RESIZE, GHOSTTY_MOUSE_SHAPE_S_RESIZE: .resizeUpDown
+        default: .arrow
+        }
+        mouseCursor = cursor
+        window?.invalidateCursorRects(for: self)
+        if let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { cursor.set() }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: mouseCursor)
+    }
+
+    /// Opens a link or path ⌘-clicked in this terminal: web and mail links in their app; files
+    /// (images, videos, audio, documents…) in their default app; folders in Finder.
+    ///
+    /// Untrusted links (a program's OSC 8 hyperlinks, whose target can differ from the text shown) go
+    /// through Ghostty's own rules (`FromGhostty/UntrustedURL.swift`, compiled from vendor/ghostty):
+    /// web and mail links open, local files only if they can't run code, other schemes after asking.
+    func open(link text: String, trusted: Bool) {
+        if !trusted {
+            openUntrusted(text)
+            return
+        }
+        guard let url = Self.url(forLink: text, relativeTo: currentDirectory) else { return }
+        Self.launch(url)
+    }
+
+    private static func launch(_ url: URL) {
+        #if DEBUG
+        if let opener = linkOpener { opener(url); return }
+        #endif
+        NSWorkspace.shared.open(url)
+    }
+
+    private func openUntrusted(_ text: String) {
+        let target = UntrustedURL(text)
+        switch target.decision {
+        case .allow(let url):
+            Self.launch(url)
+        case .confirm(let url):
+            let handler = NSWorkspace.shared.urlForApplication(toOpen: url).map { "“\($0.deletingPathExtension().lastPathComponent)”" }
+                ?? "its app"
+            showLinkAlert(title: "Open link from terminal output?",
+                          text: "\(target.displayString)\n\nIt opens in \(handler). Only continue if you trust where it goes.",
+                          button: "Open Link") { Self.launch(url) }
+        case .deny(let reason):
+            showLinkAlert(title: "Dork blocked this link", text: "\(reason.message)\n\n\(target.displayString)", button: nil, then: nil)
+        }
+    }
+
+    private func showLinkAlert(title: String, text: String, button: String?, then: (() -> Void)?) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = text
+        if let button { alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: button) } else { alert.addButton(withTitle: "OK") }
+        guard let window else { return }
+        alert.beginSheetModal(for: window) { response in
+            if button != nil, response == .alertSecondButtonReturn { then?() }
+        }
+    }
+
+    #if DEBUG
+    /// For self-tests: what an untrusted link would do, without opening anything.
+    static func untrustedDecision(_ text: String) -> String {
+        switch UntrustedURL(text).decision {
+        case .allow: "open"
+        case .confirm: "ask"
+        case .deny: "block"
+        }
+    }
+    #endif
+
+    /// - `/abs/path`, `~/path` → that file or folder.
+    /// - `https://…`, `mailto:…`, `file:…` → as is.
+    /// - `src/app.swift`, `./demo.mp4`, `notes.md:12` → relative to the shell's folder, if it exists there
+    ///   (a trailing `:line` or `:line:col` from compiler output is dropped).
+    /// - `example.com/page` → a website.
+    nonisolated static func url(forLink text: String, relativeTo directory: String?) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return URL(fileURLWithPath: stripLineNumber((trimmed as NSString).expandingTildeInPath))
+        }
+        // The schemes the terminal recognizes as links.
+        let schemes = ["http", "https", "mailto", "ftp", "file", "ssh", "git", "tel", "magnet", "ipfs", "ipns", "gemini", "gopher", "news"]
+        if let parsed = URL(string: trimmed), let scheme = parsed.scheme?.lowercased(), schemes.contains(scheme) { return parsed }
+        if let directory {
+            let path = stripLineNumber((directory as NSString).appendingPathComponent(trimmed))
+            if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path).standardizedFileURL }
+        }
+        if trimmed.hasPrefix("./") || trimmed.hasPrefix("../") { return nil }
+        return URL(string: "https://" + trimmed)
+    }
+
+    /// `file.swift:12:5` → `file.swift`, unless the name itself exists with the colon.
+    nonisolated private static func stripLineNumber(_ path: String) -> String {
+        guard !FileManager.default.fileExists(atPath: path),
+              let range = path.range(of: #"(:\d+){1,2}$"#, options: .regularExpression) else { return path }
+        return String(path[..<range.lowerBound])
+    }
+
+    #if DEBUG
+    /// Self-tests catch opened links here instead of opening a browser.
+    static var linkOpener: ((URL) -> Void)?
+    var currentCursor: NSCursor { mouseCursor }
+    #endif
 
     /// True if closing this terminal would kill something other than an idle shell.
     var needsConfirmBeforeClosing: Bool {
@@ -133,6 +263,10 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     static func dropText(from pasteboard: NSPasteboard) -> String? {
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             return urls.map { AgentMonitor.shellQuote($0.path) }.joined(separator: " ") + " "
+        }
+        // An image dragged from an app (not a file): saved like a pasted image.
+        if PastedImages.hasOnlyImage(pasteboard), let url = PastedImages.save(from: pasteboard) {
+            return AgentMonitor.shellQuote(url.path) + " "
         }
         if let string = pasteboard.string(forType: .string), !string.isEmpty { return string }
         return nil
@@ -430,7 +564,24 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Edit menu
 
     @objc func copy(_ sender: Any?) { performBinding("copy_to_clipboard") }
-    @objc func paste(_ sender: Any?) { performBinding("paste_from_clipboard") }
+    /// ⌘V. Text pastes as usual. Copied files paste as their paths; a copied image (a screenshot)
+    /// is saved and pastes as its path, which Claude Code attaches as an image.
+    @objc func paste(_ sender: Any?) { paste(from: NSPasteboard.general) }
+
+    func paste(from pasteboard: NSPasteboard) {
+        let types = pasteboard.types ?? []
+        if !types.contains(.string) || types.contains(.fileURL) {
+            if types.contains(.fileURL), let paths = Self.dropText(from: pasteboard) {
+                insertPlainText(paths)
+                return
+            }
+            if PastedImages.hasOnlyImage(pasteboard), let url = PastedImages.save(from: pasteboard) {
+                insertPlainText(AgentMonitor.shellQuote(url.path) + " ")
+                return
+            }
+        }
+        performBinding("paste_from_clipboard")
+    }
     @objc override func selectAll(_ sender: Any?) { performBinding("select_all") }
 
     // MARK: - Mouse
