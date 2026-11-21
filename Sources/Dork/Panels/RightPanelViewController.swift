@@ -36,15 +36,20 @@ final class RightPanelViewController: NSViewController {
         segments.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         segments.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        let close = Theme.iconButton("xmark", tooltip: "Close Right Panel (⌘\\)", action: #selector(MainSplitViewController.toggleRightPanel(_:)), target: nil)
         let divider = FilledView(Theme.border)
-        for view in [segments, divider, content] {
+        for view in [segments, close, divider, content] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
             segments.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 7),
             segments.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            segments.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            close.centerYAnchor.constraint(equalTo: segments.centerYAnchor),
+            close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            close.widthAnchor.constraint(equalToConstant: 22),
+            close.heightAnchor.constraint(equalToConstant: 22),
+            segments.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -6),
             divider.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: Theme.panelHeaderHeight - 1),
             divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),

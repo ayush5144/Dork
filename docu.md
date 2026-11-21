@@ -40,3 +40,9 @@
 - ⌃1–⌃9 hint hidden with a single workspace; saved "Home" workspaces are renamed "Dork"
 - architecture.md: Layout (sidebar, center) and shortcuts table updated
 
+## 2026-11-21 — Panel toggles in the title bar
+
+- MainWindowController: sidebar toggle (leading) and right-panel toggle (trailing) as title-bar accessories
+- RightPanelViewController: × closes the right panel
+- architecture.md: Layout lists the title-bar toggles and the × button
+
