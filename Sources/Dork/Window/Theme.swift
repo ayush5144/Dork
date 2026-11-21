@@ -218,10 +218,31 @@ final class ThemedRowView: NSTableRowView {
 
 /// A segmented control drawn in the theme's colors. The system one paints its selected segment
 /// grey or in the system accent, depending on whether the window is active, whatever color it is given.
-/// Clicking and keyboard handling stay the system's.
+/// Clicks are handled here too, against the same segment frames it draws (the system's own hit
+/// areas don't match Dork's drawing, so a click on a label could land on another segment).
 final class ThemedSegmentedControl: NSSegmentedControl {
+    private var labelFont: NSFont { Theme.font(controlSize == .small ? 11.5 : 13, .medium) }
+    private var track: NSRect { bounds.insetBy(dx: 0.5, dy: 1.5) }
+
+    /// A click works even when Dork's window isn't the active one (the system control would
+    /// swallow that first click just to activate the window).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let frames = segmentFrames(in: track, font: labelFont)
+        // Anywhere in the control counts: the segment under the click, else the nearest one.
+        guard let index = frames.firstIndex(where: { $0.minX <= point.x && point.x < $0.maxX })
+                ?? (point.x < (frames.first?.minX ?? 0) ? 0 : frames.indices.last),
+              isEnabled(forSegment: index) else { return }
+        selectedSegment = index
+        needsDisplay = true
+        if let action { NSApp.sendAction(action, to: target, from: self) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let track = bounds.insetBy(dx: 0.5, dy: 1.5)
+        let track = self.track
         let trackPath = NSBezierPath(roundedRect: track, xRadius: 6, yRadius: 6)
         Theme.panelRaised.setFill()
         trackPath.fill()
@@ -229,7 +250,7 @@ final class ThemedSegmentedControl: NSSegmentedControl {
         trackPath.lineWidth = 1
         trackPath.stroke()
 
-        let font = Theme.font(controlSize == .small ? 11.5 : 13, .medium)
+        let font = labelFont
         let frames = segmentFrames(in: track, font: font)
         for (index, frame) in frames.enumerated() {
             let selected = isSelected(forSegment: index)
@@ -246,6 +267,11 @@ final class ThemedSegmentedControl: NSSegmentedControl {
             label.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2), withAttributes: attributes)
         }
     }
+
+    #if DEBUG
+    /// Where each segment is drawn (for self-tests).
+    var drawnSegmentFrames: [NSRect] { segmentFrames(in: track, font: labelFont) }
+    #endif
 
     /// Equal widths when distributed equally; otherwise proportional to each label.
     private func segmentFrames(in track: NSRect, font: NSFont) -> [NSRect] {

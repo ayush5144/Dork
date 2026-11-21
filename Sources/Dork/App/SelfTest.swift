@@ -14,6 +14,8 @@ import GhosttyKit
 ///   closing panes (asking when busy), a shell exiting closes only its pane.
 /// - paste: ⌘-click on a link (pointer and opening), ⌘V with an image and with copied files.
 ///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
+/// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
+///   sort) selects that segment, with the right panel opened from its title-bar button.
 /// - git: the uncommitted-changes check: clean, changed, and a git that hangs (must be cut off).
 /// - history: which conversations a clear picks (time range, folder, running sessions kept). Touches no files.
 @MainActor
@@ -30,6 +32,7 @@ enum SelfTest {
         if arguments[index + 1] == "git" { git(output: arguments[index + 2]); return }
         if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "switchers" { switchers(output: arguments[index + 2]); return }
         if arguments[index + 1] == "history" { history(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
@@ -521,6 +524,77 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0)
+        }
+    }
+
+    private static func switchers(output: String) {
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func mainWindow() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController } }
+        func controls(in view: NSView) -> [ThemedSegmentedControl] {
+            (view as? ThemedSegmentedControl).map { [$0] } ?? view.subviews.flatMap(controls(in:))
+        }
+        /// A real click: mouse down and up at the point, through the window like AppKit delivers them.
+        func click(_ control: NSSegmentedControl, at point: NSPoint) {
+            guard let window = control.window else { return }
+            let location = control.convert(point, to: nil)
+            let time = ProcessInfo.processInfo.systemUptime
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+            }
+            // The control may track the mouse in its own loop; the mouse-up waiting in the queue ends it.
+            NSApp.postEvent(event(.leftMouseUp), atStart: false)
+            window.sendEvent(event(.leftMouseDown))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                guard let split = mainWindow()?.contentViewController as? MainSplitViewController else { return }
+                // Like the report: History shown, panel closed, then opened with its title-bar button.
+                split.showHistory(nil)
+                split.toggleRightPanel(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { split.toggleRightPanel(nil) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    MainActor.assumeIsolated {
+                        guard let window = mainWindow(), let content = window.contentView else { return }
+                        // The section switcher, then (on Agents) the Claude sessions / All apps and sort switchers.
+                        @MainActor func run(_ control: ThemedSegmentedControl, name: String) {
+                            let frames = control.drawnSegmentFrames
+                            var results: [String] = []
+                            var ok = true
+                            for (index, frame) in frames.enumerated() {
+                                click(control, at: NSPoint(x: frame.midX, y: frame.midY))
+                                let got = control.selectedSegment
+                                if got != index { ok = false }
+                                results.append("\(control.label(forSegment: index) ?? "?")→\(got >= 0 ? control.label(forSegment: got) ?? "?" : "none")")
+                            }
+                            check("\(name): each drawn label selects itself", ok, results.joined(separator: ", "))
+                        }
+                        let all = controls(in: content)
+                        guard let sections = all.first(where: { $0.segmentCount == 4 }) else { check("found switchers", false, "none"); return }
+                        check("switchers take the first click in an inactive window", sections.acceptsFirstMouse(for: nil),
+                              "accepts first click: \(sections.acceptsFirstMouse(for: nil)) (window active now: \(window.isKeyWindow))")
+                        run(sections, name: "Files/Find/Agents/History")
+                        // Back to Agents by clicking it, then its own switchers.
+                        if let agents = sections.drawnSegmentFrames[safe: 2] { click(sections, at: NSPoint(x: agents.midX, y: agents.midY)) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            MainActor.assumeIsolated {
+                                // Sort first: choosing "All apps" hides it.
+                                let inner = controls(in: content).filter { $0 !== sections && $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+                                    .sorted { $0.segmentCount > $1.segmentCount }
+                                for control in inner { run(control, name: (0..<control.segmentCount).compactMap { control.label(forSegment: $0) }.joined(separator: "/")) }
+                                lines.append(failed ? "FAIL" : "PASS")
+                                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                                exit(failed ? 1 : 0)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -210,3 +210,9 @@
 - SelfTest paste: ⌘-click a real image path; shown-path cases
 - architecture.md (Links and paths), security.md #7
 
+## 2026-11-22 — Right panel switcher clicks landed on the wrong section
+
+- Theme.swift ThemedSegmentedControl: handles clicks against its drawn segments; accepts the first click in an inactive window
+- SelfTest: switchers suite (old code: Agents→History, Find→Agents; now every label selects itself)
+- architecture.md (Themes), CLAUDE.md (self-tests)
+
