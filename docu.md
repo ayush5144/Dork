@@ -128,3 +128,10 @@
 - Settings → Claude → Status switch; SelfTest `hooks`; debug-only `--hook-log`
 - security.md rules 10–11, architecture.md data sources, states and settings, checklist.md, CLAUDE.md
 
+## 2026-11-21 — Drag and drop paths; debug isolation; shell integration restored
+
+- Terminal accepts dropped files (shell-quoted paths) and text; Files and Find rows can be dragged out
+- Debug builds use ~/.dork-dev; shim paths come from the folder
+- Dork's zsh loader now loads libghostty's zsh integration (it was silently replaced by Dork's ZDOTDIR, breaking cwd reporting and busy detection); caught by the close self-test
+- SelfTest `drop`; architecture.md, CLAUDE.md updated
+

@@ -82,6 +82,9 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         outline.target = self
         outline.doubleAction = #selector(openClicked)
         outline.autosaveExpandedItems = false
+        // Drag files out: into a terminal (types the path), Finder or other apps.
+        outline.setDraggingSourceOperationMask(.copy, forLocal: true)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         outline.onEnter = { [weak self] in self?.enterSelected() }
         outline.onUp = { [weak self] in self?.goUp() }
         let menu = NSMenu()
@@ -370,6 +373,10 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? Node)?.isDirectory ?? false }
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        (item as? Node)?.url as NSURL?
+    }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is Node }
 

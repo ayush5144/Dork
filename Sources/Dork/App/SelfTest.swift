@@ -13,6 +13,7 @@ enum SelfTest {
         guard let index = arguments.firstIndex(of: "--self-test"), arguments.indices.contains(index + 2) else { return }
         if arguments[index + 1] == "organize" { organize(output: arguments[index + 2]); return }
         if arguments[index + 1] == "hooks" { hooks(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "drop" { drop(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
         var lines: [String] = []
@@ -127,6 +128,27 @@ enum SelfTest {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Drops two files (one with a space in its name) on the terminal and checks the typed text.
+    private static func drop(output: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            MainActor.assumeIsolated {
+                var lines: [String] = []
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("dev.dork.selftest.\(UUID().uuidString)"))
+                pasteboard.clearContents()
+                let files = [URL(fileURLWithPath: "/tmp/plain.txt"), URL(fileURLWithPath: "/tmp/My Notes/it's.md")]
+                pasteboard.writeObjects(files as [NSURL])
+                let text = TerminalSurfaceView.dropText(from: pasteboard) ?? "nil"
+                let expected = "'/tmp/plain.txt' '/tmp/My Notes/it'\\''s.md' "
+                lines.append("\(text == expected ? "ok  " : "FAIL") quoted paths: \(text)")
+                let accepted = WorkspaceStore.shared.activeTab?.surface.acceptDrop(from: pasteboard) ?? false
+                lines.append("\(accepted ? "ok  " : "FAIL") typed into terminal: \(accepted)")
+                lines.append(text == expected && accepted ? "PASS" : "FAIL")
+                pasteboard.releaseGlobally()
+                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             }
         }
     }

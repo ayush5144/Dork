@@ -36,6 +36,8 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     init(workingDirectory: String, tabID: UUID, initialInput: String? = nil) {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         token = SurfaceRegistry.shared.register(self)
+        // Files dropped on the terminal (from Finder or Dork's Files panel) are typed as quoted paths.
+        registerForDraggedTypes([.fileURL, .string])
         createSurface(workingDirectory: workingDirectory, tabID: tabID, initialInput: initialInput)
     }
 
@@ -106,6 +108,34 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     func insertPlainText(_ text: String) {
         guard let surface else { return }
         text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
+    }
+
+    // MARK: - Drag and drop
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        Self.dropText(from: sender.draggingPasteboard) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        acceptDrop(from: sender.draggingPasteboard)
+    }
+
+    /// Types the dropped files' paths (shell-quoted, space-separated) or dropped text at the cursor.
+    @discardableResult
+    func acceptDrop(from pasteboard: NSPasteboard) -> Bool {
+        guard let text = Self.dropText(from: pasteboard) else { return false }
+        insertPlainText(text)
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    /// `'/path/one' '/path/two' ` for files; plain text as is.
+    static func dropText(from pasteboard: NSPasteboard) -> String? {
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return urls.map { AgentMonitor.shellQuote($0.path) }.joined(separator: " ") + " "
+        }
+        if let string = pasteboard.string(forType: .string), !string.isEmpty { return string }
+        return nil
     }
 
     // MARK: - Size, scale, screen, visibility

@@ -3,7 +3,13 @@ import Foundation
 /// Writes the libghostty config Dork uses, generated from Dork's Settings.
 /// libghostty only reads config from files, so this is how Settings reach the terminal.
 enum TerminalConfigFile {
+    /// Dork's own files. Debug builds use `~/.dork-dev`, so testing never touches the installed app's
+    /// workspaces, hook settings, shim or socket.
+    #if DEBUG
+    static let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".dork-dev", isDirectory: true)
+    #else
     static let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".dork", isDirectory: true)
+    #endif
     static let url = directory.appendingPathComponent("terminal.conf")
 
     static func write() throws {

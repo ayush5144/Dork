@@ -45,6 +45,8 @@ final class FindPanelViewController: NSViewController, NSOutlineViewDataSource, 
         outline.delegate = self
         outline.target = self
         outline.doubleAction = #selector(openResult)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: true)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         let menu = NSMenu()
         menu.addItem(withTitle: "Open", action: #selector(openResult), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy “path:line”", action: #selector(copyLocation), keyEquivalent: "").target = self
@@ -192,6 +194,12 @@ final class FindPanelViewController: NSViewController, NSOutlineViewDataSource, 
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is FileResult }
+
+    /// Drag a result into a terminal (types the path), Finder or other apps.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        let path = (item as? FileResult)?.path ?? (item as? LineResult)?.path
+        return path.map { URL(fileURLWithPath: $0) as NSURL }
+    }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("FindCell")
