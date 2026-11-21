@@ -41,6 +41,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.horizontalScrollElasticity = .none
         // The list runs under the frosted meter; the inset lets its last row scroll fully clear of it.
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: Self.meterHeight + 6, right: 0)
@@ -131,6 +132,10 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let view = tableView.makeView(withIdentifier: WorkspaceRowView.identifier, owner: self) as? WorkspaceRowView ?? WorkspaceRowView()
         let workspace = WorkspaceStore.shared.workspaces[row]
+        view.onClose = { [weak self, weak workspace] in
+            guard let workspace else { return }
+            (self?.parent as? MainSplitViewController)?.requestClose(workspace)
+        }
         view.configure(workspace, index: row, active: isActive(workspace))
         return view
     }
@@ -194,14 +199,20 @@ final class WorkspaceRowView: NSTableCellView {
     private let shortcut = Theme.label("", size: 11, color: Theme.faint, mono: true)
     private let meta = Theme.label("", size: 11.5, color: Theme.muted)
     private let path = Theme.label("", size: 11, color: Theme.faint, mono: true)
+    private let closeButton = Theme.iconButton("xmark", tooltip: "Close Workspace (⇧⌘W)", action: #selector(closeClicked), target: nil)
     private var active = false
+    private var hovered = false { didSet { updateHover() } }
+    private var tracking: NSTrackingArea?
+    var onClose: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
         wantsLayer = true
         layer?.cornerRadius = Theme.cornerRadius
-        for view in [dot, name, shortcut, meta, path] as [NSView] {
+        closeButton.target = self
+        closeButton.isHidden = true
+        for view in [dot, name, shortcut, meta, path, closeButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -215,6 +226,11 @@ final class WorkspaceRowView: NSTableCellView {
             shortcut.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 6),
             shortcut.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             shortcut.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            // The × takes the shortcut's place while the pointer is over the card.
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            closeButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18),
             meta.leadingAnchor.constraint(equalTo: name.leadingAnchor),
             meta.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             meta.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2),
@@ -252,7 +268,29 @@ final class WorkspaceRowView: NSTableCellView {
         layer?.backgroundColor = active ? Theme.accentFill.cgColor : NSColor.clear.cgColor
         layer?.borderWidth = active ? 1 : 0
         layer?.borderColor = Theme.accent.withAlphaComponent(0.35).cgColor
+        updateHover()
     }
+
+    /// Like tabs: × on the open workspace, and on others only while hovered (replacing the ⌃ hint).
+    private func updateHover() {
+        let showsClose = hovered || active
+        closeButton.isHidden = !showsClose
+        shortcut.alphaValue = showsClose ? 0 : 1
+        if !active { layer?.backgroundColor = (hovered ? Theme.panelRaised : NSColor.clear).cgColor }
+    }
+
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    @objc private func closeClicked() { onClose?() }
 }
 
 /// "Claude sessions: 2.8 GB / 16 GB" with stale memory shown separately. Click opens Agents.
@@ -304,8 +342,6 @@ final class MemoryMeterView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.border.setFill()
-        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
         let bar = NSRect(x: 16, y: 24, width: bounds.width - 32, height: 5)
         NSColor(white: 1, alpha: 0.07).setFill()
         NSBezierPath(roundedRect: bar, xRadius: 2.5, yRadius: 2.5).fill()

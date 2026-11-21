@@ -95,6 +95,8 @@ enum PanelStyle {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
+        // Lists never scroll sideways: rows are exactly as wide as the panel and long names truncate.
+        scroll.horizontalScrollElasticity = .none
         return scroll
     }
 
@@ -104,6 +106,10 @@ enum PanelStyle {
         table.style = .plain
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.intercellSpacing = NSSize(width: 0, height: 2)
+        if let outline = table as? NSOutlineView {
+            // Otherwise expanding deep folders widens the column past the panel.
+            outline.autoresizesOutlineColumn = false
+        }
         if table.tableColumns.isEmpty {
             let column = NSTableColumn(identifier: .init("main"))
             column.resizingMask = .autoresizingMask

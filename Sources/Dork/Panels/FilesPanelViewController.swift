@@ -18,11 +18,18 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         }
     }
 
+    /// A small heading row in deep search results.
+    final class SectionHeader {
+        let title: String
+        init(_ title: String) { self.title = title }
+    }
+
     private static let hidden: Set<String> = [".git", ".DS_Store", ".build", "node_modules", ".swiftpm", "DerivedData"]
 
     private let searchField = PanelStyle.searchField(placeholder: "Search files")
     private let scopeLabel = Theme.label("", size: 11.5, color: Theme.muted, mono: true)
     private let clearScopeButton = Theme.iconButton("xmark.circle.fill", tooltip: "Search the whole workspace", action: #selector(clearScope), target: nil)
+    private let deepToggle = NSButton(title: "Deep", target: nil, action: nil)
     private let outline = NSOutlineView()
     private var root: Node?
     private var watcher: FolderWatcher?
@@ -30,7 +37,8 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
     /// Folder the search covers; nil means the workspace folder.
     private var scope: URL?
     private var query = ""
-    private var results: [Node] = []
+    /// Matches, and in deep search the section headings between them.
+    private var results: [AnyObject] = []
     private var searchStatus = ""
     private var isSearching: Bool { !query.isEmpty }
     private var search: FileNameSearch?
@@ -42,6 +50,18 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         searchField.action = #selector(searchChanged)
         searchField.sendsSearchStringImmediately = true
         clearScopeButton.target = self
+        deepToggle.setButtonType(.pushOnPushOff)
+        deepToggle.isBordered = false
+        deepToggle.wantsLayer = true
+        deepToggle.layer?.cornerRadius = 5
+        deepToggle.layer?.borderWidth = 1
+        deepToggle.font = Theme.font(11, .semibold)
+        deepToggle.state = Settings.deepFileSearch ? .on : .off
+        deepToggle.target = self
+        deepToggle.action = #selector(deepToggled)
+        deepToggle.toolTip = "Deep search: also look inside every subfolder"
+        deepToggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        styleDeepToggle()
 
         PanelStyle.style(outline)
         outline.outlineTableColumn = outline.tableColumns.first
@@ -57,14 +77,18 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         outline.menu = menu
 
         let scroll = PanelStyle.scrollView(for: outline)
-        for view in [searchField, scopeLabel, clearScopeButton, scroll] as [NSView] {
+        for view in [searchField, deepToggle, scopeLabel, clearScopeButton, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(view)
         }
         NSLayoutConstraint.activate([
             searchField.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 10),
             searchField.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 10),
-            searchField.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -10),
+            deepToggle.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            deepToggle.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -10),
+            deepToggle.widthAnchor.constraint(equalToConstant: 46),
+            deepToggle.heightAnchor.constraint(equalToConstant: 22),
+            searchField.trailingAnchor.constraint(equalTo: deepToggle.leadingAnchor, constant: -6),
             scopeLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             scopeLabel.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 12),
             clearScopeButton.centerYAnchor.constraint(equalTo: scopeLabel.centerYAnchor),
@@ -137,6 +161,24 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
+    /// On: accent-filled. Off: plain outline. So the current mode is obvious at a glance.
+    private func styleDeepToggle() {
+        let on = deepToggle.state == .on
+        deepToggle.layer?.backgroundColor = (on ? Theme.accentFill : .clear).cgColor
+        deepToggle.layer?.borderColor = (on ? Theme.accent : Theme.border).cgColor
+        deepToggle.attributedTitle = NSAttributedString(string: "Deep", attributes: [
+            .font: Theme.font(11, .semibold),
+            .foregroundColor: on ? Theme.accent : Theme.muted,
+        ])
+        deepToggle.toolTip = on ? "Deep search is on: searching every subfolder too" : "Deep search is off: searching only this folder"
+    }
+
+    @objc private func deepToggled() {
+        styleDeepToggle()
+        Settings.deepFileSearch = deepToggle.state == .on
+        if isSearching { runSearch() }
+    }
+
     private func runSearch() {
         search?.cancel()
         search = nil
@@ -147,6 +189,22 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
             updateScope()
             return
         }
+        if Settings.deepFileSearch {
+            runDeepSearch(in: folder)
+        } else {
+            // One level: filter the folder's own contents. Instant.
+            let needle = query.lowercased()
+            let matches = children(of: Node(url: folder, isDirectory: true))
+                .filter { $0.url.lastPathComponent.lowercased().contains(needle) }
+            results = matches
+            searchStatus = matches.isEmpty ? "No matches in this folder" : "\(matches.count) match\(matches.count == 1 ? "" : "es")"
+            outline.reloadData()
+            updateScope()
+        }
+    }
+
+    /// Searches the folder and everything inside it. Matches directly in the folder come first.
+    private func runDeepSearch(in folder: URL) {
         searchStatus = "Searching…"
         // Show the (empty) results list right away so the tree and the data never disagree.
         outline.reloadData()
@@ -154,8 +212,22 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
         // Name search also skips macOS's own Library and Trash folders (millions of system files).
         let search = FileNameSearch(query: query, in: folder, skipping: Self.hidden.union(["Library", ".Trash"])) { [weak self] matches, truncated in
             guard let self else { return }
-            self.results = matches.map { Node(url: $0.url, isDirectory: $0.isDirectory) }
-            self.searchStatus = matches.isEmpty ? "No matches" : "\(matches.count)\(truncated ? "+" : "") match\(matches.count == 1 ? "" : "es")"
+            // "In this folder" always comes from reading the folder itself: the deep scan stops after a
+            // few thousand candidates and lists files in no fixed order, so it can miss top-level items.
+            let needle = self.query.lowercased()
+            let direct = self.children(of: Node(url: folder, isDirectory: true))
+                .filter { $0.url.lastPathComponent.lowercased().contains(needle) }
+            let deeper = matches
+                .filter { $0.url.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL }
+                .map { Node(url: $0.url, isDirectory: $0.isDirectory) }
+            let nodes = direct + deeper
+            var items: [AnyObject] = []
+            if !direct.isEmpty { items.append(SectionHeader("In this folder")); items += direct }
+            if !deeper.isEmpty { items.append(SectionHeader("In subfolders")); items += deeper }
+            self.results = items
+            self.searchStatus = nodes.isEmpty
+                ? "No matches"
+                : "\(direct.count) here · \(deeper.count)\(truncated ? "+" : "") in subfolders"
             self.outline.reloadData()
             self.updateScope()
         }
@@ -235,7 +307,20 @@ final class FilesPanelViewController: NSViewController, NSOutlineViewDataSource,
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? Node)?.isDirectory ?? false }
 
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is Node }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        if let header = item as? SectionHeader {
+            let label = Theme.label(header.title.uppercased(), size: 10.5, weight: .semibold, color: Theme.faint)
+            let cell = NSTableCellView()
+            cell.addSubview(label)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                label.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -3),
+            ])
+            return cell
+        }
         guard let node = item as? Node else { return nil }
         let id = NSUserInterfaceItemIdentifier("FileCell")
         let cell = outlineView.makeView(withIdentifier: id, owner: self) as? FileCellView ?? FileCellView(identifier: id)

@@ -203,12 +203,12 @@ final class TabItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        // Right separator, and an accent line under the active tab.
+        // Right separator, and an accent line along the top of the active tab.
         Theme.border.setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
         if isActive {
             Theme.accent.setFill()
-            NSRect(x: 0, y: 0, width: bounds.width - 1, height: 2).fill()
+            NSRect(x: 0, y: bounds.height - 2, width: bounds.width - 1, height: 2).fill()
         }
     }
 

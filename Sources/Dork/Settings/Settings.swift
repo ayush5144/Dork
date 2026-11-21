@@ -23,6 +23,13 @@ enum Settings {
     private enum Key {
         static let scrollback = "scrollbackLimitMB"
         static let staleHours = "staleAfterHours"
+        static let deepFileSearch = "deepFileSearch"
+    }
+
+    /// Files search: off = only the folder itself, on = every folder inside it too.
+    static var deepFileSearch: Bool {
+        get { UserDefaults.standard.bool(forKey: Key.deepFileSearch) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.deepFileSearch) }
     }
 
     static var scrollbackLimit: ScrollbackLimit {

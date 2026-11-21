@@ -53,3 +53,10 @@
 - Terminal gets keyboard focus at launch (was the Files search box)
 - architecture.md: Layout (sidebar, center, Files) and shortcuts updated
 
+## 2026-11-21 — Deep search toggle, workspace ×, top tab line, no sideways scroll
+
+- Files search: one level by default, Deep toggle for subfolders with "In this folder" / "In subfolders" groups
+- Workspace cards: × on the open workspace and on hover; tab accent line moved to the top; meter divider removed
+- All panel lists locked against horizontal scrolling
+- architecture.md: Layout (sidebar, center, Files) updated
+
