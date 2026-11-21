@@ -188,3 +188,9 @@
 - SelfTest: theme and history suites
 - Docs: architecture (right panel, Settings table, themes, icon, clearing History), security #5, checklist, setup, CLAUDE.md
 
+## 2026-11-21 — Shift+Enter and other modified keys fixed in Claude Code
+
+- TerminalSurfaceView: key handling follows Ghostty's macOS app rules (no control-character key text, translation mods, IME control suppression, Ctrl+Enter / Ctrl+/ key equivalents, left/right modifier sides)
+- SelfTest: keys suite (17 combinations, normal and enhanced keyboard mode)
+- architecture.md (Keyboard), CLAUDE.md (self-tests, convention), checklist.md updated
+

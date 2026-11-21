@@ -21,6 +21,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
 - [x] **Font and theme settings** (Settings → Appearance): six themes (Dork, Forest, Ember, Rose, Ocean, Graphite), terminal font and size. One theme drives the whole window and the terminal colors (`Theme.swift` + `terminal.conf`), applied live.
   - The Dock icon follows the theme while Dork runs (`NSApp.applicationIconImage`, the nerd's glasses in the theme's accent). Finder and Launchpad keep the bundled icon: changing it would modify the signed app bundle.
+- [x] **Keys with modifiers in Claude Code**: Shift+Enter, Option+Enter, Shift+Tab, Option+Backspace reach programs that turn on the enhanced keyboard mode (`--self-test keys`).
 - [x] **Clear History**: by range (last hour … all time, custom) from History, and automatically after an age (Settings → Claude). Moves to the Trash; running sessions kept.
 - [x] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.
 - [x] **Reliable "needs you"** (setting, on by default) the way cmux does it, written our own way:

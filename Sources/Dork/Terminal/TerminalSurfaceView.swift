@@ -226,27 +226,74 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
 
     // MARK: - Keyboard
 
+    // Keyboard input follows the rules of Ghostty's own macOS app (the reference for how libghostty
+    // expects keys: vendor/ghostty/macos/Sources/Ghostty/Surface View/SurfaceView_AppKit.swift):
+    // - A key's text is only sent when it is real text. Enter, Tab, Escape, Backspace and other control
+    //   characters are sent as keys with no text, so libghostty encodes them with their modifiers
+    //   (Shift+Enter, Shift+Tab, Option+Backspace… in the keyboard mode Claude Code turns on).
+    // - The modifiers that produced the text come from libghostty (`key_translation_mods`), so settings
+    //   like Option-as-Alt are respected.
+    // - While an input method is composing (Japanese, Korean…), stray control characters belong to it.
+    // `--self-test keys` checks what programs receive for these keys.
+
     override func keyDown(with event: NSEvent) {
         onUserInput?()
-        guard surface != nil else { interpretKeyEvents([event]); return }
+        guard let surface else { interpretKeyEvents([event]); return }
+        let translation = Self.translationEvent(for: event, surface: surface)
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
         let hadMarkedText = markedText.length > 0
 
         keyTextAccumulator = []
         defer { keyTextAccumulator = nil }
-        interpretKeyEvents([event])
+        interpretKeyEvents([translation])
         syncPreedit()
 
         let composing = markedText.length > 0 || hadMarkedText
-        if let texts = keyTextAccumulator, !texts.isEmpty {
-            for text in texts { sendKey(action, event: event, text: text) }
+        let texts = keyTextAccumulator ?? []
+
+        // The input method committed its text with this key: send that text, and the key itself only
+        // when it should still act in the terminal (arrows).
+        if hadMarkedText, !texts.isEmpty {
+            for text in texts where !Self.isComposingControl(text, composing: composing) { sendCommittedText(text) }
+            if Self.actsAfterCommit(event) { sendKey(action, event: event, translation: translation, text: nil) }
+            return
+        }
+        if !texts.isEmpty {
+            for text in texts where !Self.isComposingControl(text, composing: composing) {
+                sendKey(action, event: event, translation: translation, text: text)
+            }
         } else {
-            sendKey(action, event: event, text: Self.terminalText(for: event), composing: composing)
+            if Self.isComposingControl(event.characters, composing: composing) { return }
+            sendKey(action, event: event, translation: translation, text: Self.terminalText(for: translation), composing: composing)
         }
     }
 
     override func keyUp(with event: NSEvent) {
-        sendKey(GHOSTTY_ACTION_RELEASE, event: event, text: nil)
+        sendKey(GHOSTTY_ACTION_RELEASE, event: event, translation: nil, text: nil)
+    }
+
+    /// Keys AppKit would otherwise take for itself before they reach keyDown.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, surface != nil, window?.firstResponder === self else { return false }
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        switch event.charactersIgnoringModifiers {
+        case "\r" where flags.contains(.control):
+            // Ctrl+Enter goes to the terminal, not to a context-menu shortcut.
+            keyDown(with: event)
+            return true
+        case "/" where flags == .control:
+            // Ctrl+/ is Ctrl+_ in terminals; AppKit would only beep.
+            if let underscore = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                                                 timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                                 characters: "_", charactersIgnoringModifiers: "_", isARepeat: event.isARepeat,
+                                                 keyCode: event.keyCode) {
+                keyDown(with: underscore)
+                return true
+            }
+            return false
+        default:
+            return false
+        }
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -259,24 +306,53 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         default: nil
         }
         guard let flag, markedText.length == 0 else { return }
-        sendKey(event.modifierFlags.contains(flag) ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE, event: event, text: nil)
+        // A press only if this key's own side is down; otherwise it's this side's release while
+        // the other side is still held.
+        var pressed = event.modifierFlags.contains(flag)
+        if pressed {
+            let raw = event.modifierFlags.rawValue
+            switch event.keyCode {
+            case 0x3C: pressed = raw & UInt(NX_DEVICERSHIFTKEYMASK) != 0
+            case 0x3E: pressed = raw & UInt(NX_DEVICERCTLKEYMASK) != 0
+            case 0x3D: pressed = raw & UInt(NX_DEVICERALTKEYMASK) != 0
+            case 0x36: pressed = raw & UInt(NX_DEVICERCMDKEYMASK) != 0
+            default: break
+            }
+        }
+        sendKey(pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE, event: event, translation: nil, text: nil)
     }
 
-    private func sendKey(_ action: ghostty_input_action_e, event: NSEvent, text: String?, composing: Bool = false) {
+    /// The event as libghostty wants it translated to text: with Option dropped when Option acts as Alt.
+    /// Reuses the original event when nothing changes (input methods rely on that).
+    private static func translationEvent(for event: NSEvent, surface: ghostty_surface_t) -> NSEvent {
+        let translated = flags(from: ghostty_surface_key_translation_mods(surface, mods(event.modifierFlags)))
+        var modifiers = event.modifierFlags
+        for flag in [NSEvent.ModifierFlags.shift, .control, .option, .command] {
+            if translated.contains(flag) { modifiers.insert(flag) } else { modifiers.remove(flag) }
+        }
+        guard modifiers != event.modifierFlags else { return event }
+        return NSEvent.keyEvent(with: event.type, location: event.locationInWindow, modifierFlags: modifiers,
+                                timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                characters: event.characters(byApplyingModifiers: modifiers) ?? "",
+                                charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+                                isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+    }
+
+    private func sendKey(_ action: ghostty_input_action_e, event: NSEvent, translation: NSEvent?, text: String?, composing: Bool = false) {
         guard let surface else { return }
         var key = ghostty_input_key_s()
         key.action = action
         key.keycode = UInt32(event.keyCode)
         key.mods = Self.mods(event.modifierFlags)
         // Control and command never produce text on macOS; assume the rest did.
-        key.consumed_mods = Self.mods(event.modifierFlags.subtracting([.control, .command]))
+        key.consumed_mods = Self.mods((translation ?? event).modifierFlags.subtracting([.control, .command]))
         key.composing = composing
         key.unshifted_codepoint = 0
         if event.type == .keyDown || event.type == .keyUp,
            let scalar = event.characters(byApplyingModifiers: [])?.unicodeScalars.first {
             key.unshifted_codepoint = scalar.value
         }
-        if let text, !text.isEmpty {
+        if let text = Self.keyText(text) {
             text.withCString { pointer in
                 key.text = pointer
                 _ = ghostty_surface_key(surface, key)
@@ -300,8 +376,29 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         }
     }
 
-    /// The text to attach to a key event. Control characters are left for libghostty to encode,
-    /// and function keys (Unicode private-use range) carry no text.
+    /// The key's text for libghostty, or nil for none: empty text and control characters (Enter, Tab,
+    /// Escape, Backspace…) are left to libghostty to encode from the key and its modifiers.
+    private static func keyText(_ text: String?) -> String? {
+        guard let text, let first = text.unicodeScalars.first else { return nil }
+        return first.value < 0x20 || first.value == 0x7F ? nil : text
+    }
+
+    /// A lone control character while an input method is composing belongs to the input method.
+    private static func isComposingControl(_ text: String?, composing: Bool) -> Bool {
+        guard composing, let text, text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first else { return false }
+        return scalar.value < 0x20
+    }
+
+    /// After an input method commits, arrow keys still move the cursor (plain Left excepted:
+    /// input methods already leave the caret in place).
+    private static func actsAfterCommit(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case 125, 124, 126: true // down, right, up
+        case 123: !event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command])
+        default: false
+        }
+    }
+
     private static func terminalText(for event: NSEvent) -> String? {
         guard let characters = event.characters else { return nil }
         if characters.unicodeScalars.count == 1, let scalar = characters.unicodeScalars.first {
@@ -309,6 +406,15 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
             if (0xF700...0xF8FF).contains(scalar.value) { return nil }
         }
         return characters
+    }
+
+    private static func flags(from mods: ghostty_input_mods_e) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if mods.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0 { flags.insert(.shift) }
+        if mods.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0 { flags.insert(.control) }
+        if mods.rawValue & GHOSTTY_MODS_ALT.rawValue != 0 { flags.insert(.option) }
+        if mods.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0 { flags.insert(.command) }
+        return flags
     }
 
     private static func mods(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {

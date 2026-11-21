@@ -19,7 +19,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - Run: `swift run Dork`
 - App: `scripts/build-app.sh` (add `--install` to copy to /Applications)
 - Debug builds keep their files in `~/.dork-dev` (workspaces, hook settings, shim, socket), never touching the installed app's `~/.dork`.
-- Self-tests (debug builds only): `swift run Dork --self-test close /tmp/result.txt` (closing tabs and workspaces, when Dork asks) `--self-test organize` (renaming, reordering) and `--self-test hooks` (shim, zsh loader, socket, hook events) and `--self-test drop` (dropping files on the terminal), `--self-test window` (closing the window keeps sessions; Dock reopens), `--self-test theme` (switching theme live leaves no old color; terminals carry over), `--self-test history` (what a History clear picks; touches no files). Each writes PASS or FAIL. Run them all after changes to tabs, closing, the zsh loader, hooks, colors or History.
+- Self-tests (debug builds only): `swift run Dork --self-test close /tmp/result.txt` (closing tabs and workspaces, when Dork asks) `--self-test organize` (renaming, reordering) and `--self-test hooks` (shim, zsh loader, socket, hook events) and `--self-test drop` (dropping files on the terminal), `--self-test window` (closing the window keeps sessions; Dock reopens), `--self-test theme` (switching theme live leaves no old color; terminals carry over), `--self-test history` (what a History clear picks; touches no files), `--self-test keys` (bytes programs receive for Enter, Tab, Escape, Backspace, arrows with modifiers, normal and enhanced keyboard mode). Each writes PASS or FAIL. Run them all after changes to tabs, closing, the zsh loader, hooks, colors, History or keyboard input.
 - Check layout without screen access (debug builds only): `swift run Dork --dump-views /tmp/dork.png` saves the window as an image after 4 s; combine with `--run "<command>"`
 - Ghostty submodule: `git submodule update --init`; update steps in `docs/setup.md`
 
@@ -40,4 +40,5 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - Views observe `WorkspaceStore.didChange` and `AgentMonitor.didUpdate` and redraw from state.
 - Settings live in `UserDefaults` through `Settings/Settings.swift`; one place for defaults.
 - Every file Dork writes has a size limit.
+- Keyboard input follows Ghostty's macOS app rules (see `Terminal/TerminalSurfaceView.swift`); never pass control characters as key text. Run `--self-test keys` after touching it.
 - libghostty calls back from its own threads. Callback code is `nonisolated`, copies what it needs, and hops to the main thread before touching views (see `Terminal/GhosttyRuntime.swift`).

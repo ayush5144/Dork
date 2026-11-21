@@ -7,6 +7,8 @@ import AppKit
 /// - close: closing tabs and workspaces (including the last one), and when Dork asks first.
 /// - organize: renaming tabs (and that names are saved), reordering tabs and workspaces.
 /// - theme: switching theme live: no view keeps an old color, terminals carry over, terminal colors follow.
+/// - keys: what the program in the terminal receives for Enter, Tab, Escape, Backspace, arrows… with
+///   modifiers, in normal mode and in the enhanced keyboard mode Claude Code turns on.
 /// - history: which conversations a clear picks (time range, folder, running sessions kept). Touches no files.
 @MainActor
 enum SelfTest {
@@ -18,6 +20,7 @@ enum SelfTest {
         if arguments[index + 1] == "drop" { drop(output: arguments[index + 2]); return }
         if arguments[index + 1] == "window" { window(output: arguments[index + 2]); return }
         if arguments[index + 1] == "theme" { theme(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "keys" { keys(output: arguments[index + 2]); return }
         if arguments[index + 1] == "history" { history(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
@@ -228,6 +231,138 @@ enum SelfTest {
                         Appearance.apply()
                         let back = (try? String(contentsOf: TerminalConfigFile.url, encoding: .utf8)) ?? ""
                         check("back to Dork", back.contains("background = 15161c") && Theme.palette == .dork, "palette: \(Theme.palette.name)")
+                        lines.append(failed ? "FAIL" : "PASS")
+                        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                        exit(failed ? 1 : 0)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends key presses the way AppKit delivers them (key equivalents first, then keyDown) to a tab
+    /// running a small reader, and compares the bytes the reader gets with what each key should send.
+    private static func keys(output: String) {
+        struct Key {
+            let name: String
+            let code: UInt16
+            let flags: NSEvent.ModifierFlags
+            let characters: String
+            let ignoring: String
+            let normal: String?   // expected bytes (hex), nil = not checked in this mode
+            let enhanced: String?
+        }
+        let esc = "1b"
+        func hex(_ s: String) -> String { s.utf8.map { String(format: "%02x", $0) }.joined(separator: " ") }
+        let list: [Key] = [
+            Key(name: "Enter", code: 36, flags: [], characters: "\r", ignoring: "\r", normal: "0d", enhanced: "0d"),
+            Key(name: "Shift+Enter", code: 36, flags: .shift, characters: "\r", ignoring: "\r",
+                normal: esc + " " + hex("[27;2;13~"), enhanced: esc + " " + hex("[13;2u")),
+            Key(name: "Option+Enter", code: 36, flags: .option, characters: "\r", ignoring: "\r",
+                normal: "1b 0d", enhanced: esc + " " + hex("[13;3u")),
+            Key(name: "Ctrl+Enter", code: 36, flags: .control, characters: "\r", ignoring: "\r",
+                normal: esc + " " + hex("[27;5;13~"), enhanced: esc + " " + hex("[13;5u")),
+            Key(name: "Tab", code: 48, flags: [], characters: "\t", ignoring: "\t", normal: "09", enhanced: "09"),
+            Key(name: "Shift+Tab", code: 48, flags: .shift, characters: "\u{19}", ignoring: "\t",
+                normal: esc + " " + hex("[Z"), enhanced: esc + " " + hex("[9;2u")),
+            Key(name: "Escape", code: 53, flags: [], characters: "\u{1b}", ignoring: "\u{1b}", normal: "1b", enhanced: esc + " " + hex("[27u")),
+            Key(name: "Backspace", code: 51, flags: [], characters: "\u{7f}", ignoring: "\u{7f}", normal: "7f", enhanced: "7f"),
+            Key(name: "Option+Backspace", code: 51, flags: .option, characters: "\u{7f}", ignoring: "\u{7f}",
+                normal: "1b 7f", enhanced: esc + " " + hex("[127;3u")),
+            Key(name: "Cmd+Backspace", code: 51, flags: .command, characters: "\u{7f}", ignoring: "\u{7f}", normal: "15", enhanced: "15"),
+            Key(name: "Ctrl+C", code: 8, flags: .control, characters: "\u{3}", ignoring: "c", normal: "03", enhanced: esc + " " + hex("[99;5u")),
+            Key(name: "a", code: 0, flags: [], characters: "a", ignoring: "a", normal: "61", enhanced: "61"),
+            Key(name: "Shift+A", code: 0, flags: .shift, characters: "A", ignoring: "a", normal: "41", enhanced: "41"),
+            Key(name: "Left", code: 123, flags: .function, characters: "\u{F702}", ignoring: "\u{F702}",
+                normal: esc + " " + hex("[D"), enhanced: esc + " " + hex("[D")),
+            Key(name: "Option+Left", code: 123, flags: [.option, .function], characters: "\u{F702}", ignoring: "\u{F702}",
+                normal: "1b 62", enhanced: "1b 62"),
+            Key(name: "Cmd+Left", code: 123, flags: [.command, .function], characters: "\u{F702}", ignoring: "\u{F702}",
+                normal: "01", enhanced: "01"),
+            Key(name: "Ctrl+/", code: 44, flags: .control, characters: "/", ignoring: "/", normal: "1f", enhanced: nil),
+        ]
+
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        let dir = TerminalConfigFile.directory
+        let reader = dir.appendingPathComponent("key-reader.py")
+        // Prints READY, then writes each chunk it reads as one hex line, until it gets "q".
+        try? """
+        import os, sys, termios, tty, select
+        out, mode = sys.argv[1], sys.argv[2]
+        old = termios.tcgetattr(0); tty.setraw(0)
+        if mode == "enhanced": os.write(1, b"\\x1b[>1u")
+        open(out + ".ready", "w").close()
+        with open(out, "w") as f:
+            while True:
+                r, _, _ = select.select([0], [], [], 20)
+                if not r: break
+                data = os.read(0, 1024)
+                if data == b"q": break
+                f.write(data.hex(" ") + "\\n"); f.flush()
+        if mode == "enhanced": os.write(1, b"\\x1b[<u")
+        termios.tcsetattr(0, termios.TCSADRAIN, old)
+        """.write(to: reader, atomically: true, encoding: .utf8)
+
+        func mainWindow() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController } }
+        /// Delivered like AppKit does: the window's views and the menu get a chance as key equivalents first.
+        func press(_ key: Key) {
+            guard let view = store.activeTab?.surface, let window = mainWindow() else { return }
+            window.makeFirstResponder(view)
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: key.flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: key.characters,
+                                               charactersIgnoringModifiers: key.ignoring, isARepeat: false, keyCode: key.code) else { return }
+            if window.performKeyEquivalent(with: event) { return }
+            if !key.flags.intersection([.command, .control]).isEmpty, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
+            window.sendEvent(event)
+        }
+
+        func run(mode: String, then next: @escaping @MainActor () -> Void) {
+            let out = dir.appendingPathComponent("keys-\(mode).txt").path
+            try? FileManager.default.removeItem(atPath: out)
+            try? FileManager.default.removeItem(atPath: out + ".ready")
+            store.addTab(initialInput: "python3 '\(reader.path)' '\(out)' \(mode)\n")
+            func waitReady(_ tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    MainActor.assumeIsolated {
+                        guard FileManager.default.fileExists(atPath: out + ".ready") else {
+                            if tries > 0 { waitReady(tries - 1) } else { check(mode, nil); next() }
+                            return
+                        }
+                        send(0)
+                    }
+                }
+            }
+            func send(_ index: Int) {
+                guard index < list.count else {
+                    store.activeTab?.surface.insertPlainText("q")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { check(mode, out); next() } }
+                    return
+                }
+                press(list[index])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { send(index + 1) } }
+            }
+            waitReady(80)
+        }
+        func check(_ mode: String, _ out: String?) {
+            guard let out, let text = try? String(contentsOfFile: out, encoding: .utf8) else {
+                lines.append("FAIL \(mode): the reader did not start"); failed = true; return
+            }
+            let got = text.split(separator: "\n").map(String.init)
+            for (index, key) in list.enumerated() {
+                guard let expected = mode == "enhanced" ? key.enhanced : key.normal else { continue }
+                let actual = index < got.count ? got[index] : "(nothing)"
+                let ok = actual == expected
+                if !ok { failed = true }
+                lines.append("\(ok ? "ok  " : "FAIL") \(mode) \(key.name): got \(actual)\(ok ? "" : ", expected \(expected)")")
+            }
+            if got.count != list.count { lines.append("note \(mode): \(got.count) chunks for \(list.count) keys") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            MainActor.assumeIsolated {
+                run(mode: "normal") {
+                    run(mode: "enhanced") {
                         lines.append(failed ? "FAIL" : "PASS")
                         try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
                         exit(failed ? 1 : 0)
