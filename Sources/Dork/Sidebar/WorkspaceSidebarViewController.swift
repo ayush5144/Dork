@@ -295,7 +295,7 @@ final class WorkspaceRowView: NSTableCellView {
         self.active = active
         let state = workspace.agentState
         dot.color = Theme.color(for: state)
-        name.stringValue = workspace.name
+        name.stringValue = workspace.displayName
         shortcut.stringValue = index < 9 && WorkspaceStore.shared.workspaces.count > 1 ? "⌃\(index + 1)" : ""
 
         let (statusText, statusColor) = Self.status(for: workspace, state: state)
@@ -331,7 +331,7 @@ final class WorkspaceRowView: NSTableCellView {
         portLinks.isHidden = ports.isEmpty
 
         toolTip = nil
-        setAccessibilityLabel("Workspace \(workspace.name), \(statusText), \(location.stringValue)")
+        setAccessibilityLabel("Workspace \(workspace.displayName), \(statusText), \(location.stringValue)")
         layer?.backgroundColor = active ? Theme.accentFill.cgColor : NSColor.clear.cgColor
         layer?.borderWidth = active ? 1 : 0
         layer?.borderColor = Theme.accent.withAlphaComponent(0.35).cgColor

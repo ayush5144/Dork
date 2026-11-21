@@ -77,10 +77,10 @@ final class TerminalAreaViewController: NSViewController {
         let workspace = WorkspaceStore.shared.activeWorkspace
         tabBar.update(tabs: workspace?.tabs ?? [], activeID: workspace?.activeTab?.id)
         if let workspace {
-            let title = NSMutableAttributedString(string: workspace.name, attributes: [.font: Theme.font(12.5, .semibold), .foregroundColor: Theme.text])
+            let title = NSMutableAttributedString(string: workspace.displayName, attributes: [.font: Theme.font(12.5, .semibold), .foregroundColor: Theme.text])
             title.append(NSAttributedString(string: "   \(Format.path(workspace.folder))", attributes: [.font: Theme.mono(11), .foregroundColor: Theme.faint]))
             workspaceTitle.attributedStringValue = title
-            view.window?.title = "\(workspace.name) — Dork"
+            view.window?.title = "\(workspace.displayName) — Dork"
         }
     }
 

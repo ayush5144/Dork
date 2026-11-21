@@ -21,7 +21,7 @@ enum AttentionNotifier {
         let request = makeRequest(
             tabID: tab.id.uuidString,
             title: title.isEmpty ? tab.displayTitle : title,
-            subtitle: tab.workspace?.name ?? "",
+            subtitle: tab.workspace?.displayName ?? "",
             body: body
         )
         if authorized == true {

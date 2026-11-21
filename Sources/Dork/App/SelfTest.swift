@@ -224,11 +224,22 @@ enum SelfTest {
 
                 let other = store.addWorkspace(name: "Second")
                 store.moveWorkspace(from: 1, to: 0)
-                check("move workspace up", store.workspaces.first === other, "first: \(store.workspaces.first?.name ?? "-")")
+                check("move workspace up", store.workspaces.first === other, "first: \(store.workspaces.first?.displayName ?? "-")")
 
-                lines.append(failed ? "FAIL" : "PASS")
-                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
-                exit(failed ? 1 : 0)
+                // Naming like cmux: follows the active tab's title until renamed.
+                let followed = store.addWorkspace()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    MainActor.assumeIsolated {
+                        check("name follows tab title", followed.customName == nil && followed.displayName == "~", "name: \(followed.displayName)")
+                        store.rename(followed, to: "Work")
+                        check("rename sticks", followed.displayName == "Work", "name: \(followed.displayName)")
+                        store.rename(followed, to: "")
+                        check("empty rename follows again", followed.customName == nil && followed.displayName == "~", "name: \(followed.displayName)")
+                        lines.append(failed ? "FAIL" : "PASS")
+                        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                        exit(failed ? 1 : 0)
+                    }
+                }
             }
         }
     }

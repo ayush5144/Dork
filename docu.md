@@ -140,3 +140,9 @@
 - MainWindowController: red button hides the window; AppDelegate: Dock click reopens, last window closed does not quit; Window → Close Window (⌥⌘W)
 - SelfTest `window`; architecture.md, CLAUDE.md updated
 
+## 2026-11-21 — Workspace names follow the active tab, like cmux
+
+- Workspace.customName / displayName: unrenamed workspaces show the active tab's title; renamed ones keep the user's name; empty rename follows again; saved with isCustomName (older default-looking names follow)
+- SelfTest organize: naming checks
+- architecture.md, checklist.md updated
+

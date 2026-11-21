@@ -132,8 +132,10 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         guard let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = "Rename Workspace"
-        alert.informativeText = Format.path(workspace.folder)
-        let field = NSTextField(string: workspace.name)
+        alert.informativeText = "Leave empty to name it after its active tab, like cmux."
+
+        let field = NSTextField(string: workspace.customName ?? "")
+        field.placeholderString = "\(workspace.displayName) (follows the active tab)"
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "Rename")
@@ -151,7 +153,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Close “\(workspace.name)”?"
+        alert.messageText = "Close “\(workspace.displayName)”?"
         alert.informativeText = "\(busy.count) tab\(busy.count == 1 ? " has" : "s have") a running process. Closing the workspace ends \(busy.count == 1 ? "it" : "them"). Claude conversations stay saved."
         alert.addButton(withTitle: "Close Workspace")
         alert.addButton(withTitle: "Cancel")
@@ -236,11 +238,11 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Settings…", "⌘,") { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) },
         ]
         for (index, workspace) in store.workspaces.enumerated() {
-            commands.append(.init("Go to Workspace: \(workspace.name)", index < 9 ? "⌃\(index + 1)" : "", detail: Format.path(workspace.folder)) { [weak workspace] in
+            commands.append(.init("Go to Workspace: \(workspace.displayName)", index < 9 ? "⌃\(index + 1)" : "", detail: Format.path(workspace.folder)) { [weak workspace] in
                 if let workspace { store.select(workspace) }
             })
             for tab in workspace.tabs {
-                commands.append(.init("Go to Tab: \(tab.displayTitle)", "", detail: workspace.name) { [weak tab] in
+                commands.append(.init("Go to Tab: \(tab.displayTitle)", "", detail: workspace.displayName) { [weak tab] in
                     if let tab { store.select(tab) }
                 })
             }

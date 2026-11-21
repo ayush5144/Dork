@@ -145,7 +145,7 @@ final class AgentMonitor: NSObject {
     }
 
     func location(for session: AgentSession) -> String {
-        if let tabID = session.tabID, let tab = WorkspaceStore.shared.tab(id: tabID) { return tab.workspace?.name ?? "Dork" }
+        if let tabID = session.tabID, let tab = WorkspaceStore.shared.tab(id: tabID) { return tab.workspace?.displayName ?? "Dork" }
         return "Other app"
     }
 

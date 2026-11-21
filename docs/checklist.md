@@ -16,7 +16,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
 - [x] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
 - [ ] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes, drag the divider.
-- [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names stay the user's (no generated titles). Closing the last tab closes the workspace.
+- [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names follow the active tab's title like cmux until renamed. Closing the last tab closes the workspace.
 - [x] **One background color** across sidebar, tab bar, terminal and right panel.
 - [ ] **Font and theme settings**: font family and size, a few built-in themes (Dork dark first).
 - [x] **Port links on workspace cards**: ports that processes in the workspace's tabs are listening on, e.g. `:3000`; click opens `http://localhost:3000`.

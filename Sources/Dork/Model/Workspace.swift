@@ -63,10 +63,30 @@ final class Tab {
 @MainActor
 final class Workspace {
     let id: UUID
+    /// Fallback name ("Dork", "Dork 2") when there is no tab title to follow.
     var name: String
+    /// A name the user gave the workspace. When nil, the workspace is named after its active tab's
+    /// title, like cmux: `~` for a shell at home, Claude's task title while Claude works.
+    var customName: String?
     var folder: String
     var tabs: [Tab] = []
     var activeTabID: UUID?
+
+    /// What the sidebar, title bar and menus show.
+    var displayName: String {
+        if let customName { return customName }
+        return activeTab.map(Self.titleForName) ?? name
+    }
+
+    /// The tab's title without leading status glyphs (Claude's ✳ and spinner characters).
+    private static func titleForName(_ tab: Tab) -> String {
+        if let custom = tab.customTitle { return custom }
+        let title = tab.title.drop { character in
+            !(character.isLetter || character.isNumber || "~/._-".contains(character))
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? Format.path(tab.cwd) : trimmed
+    }
 
     init(id: UUID = UUID(), name: String, folder: String) {
         self.id = id
@@ -102,7 +122,8 @@ final class WorkspaceStore {
     /// - Parameter name: defaults to "Dork", "Dork 2", … for the home folder, and the folder's name otherwise.
     @discardableResult
     func addWorkspace(folder: String = NSHomeDirectory(), name: String? = nil, openTab: Bool = true) -> Workspace {
-        let workspace = Workspace(name: name ?? defaultName(for: folder), folder: folder)
+        let workspace = Workspace(name: defaultName(for: folder), folder: folder)
+        workspace.customName = name
         workspaces.append(workspace)
         activeWorkspaceID = workspace.id
         if openTab { addTab(to: workspace) }
@@ -122,10 +143,10 @@ final class WorkspaceStore {
         changed()
     }
 
+    /// Names a workspace. An empty name goes back to following its active tab's title.
     func rename(_ workspace: Workspace, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        workspace.name = trimmed
+        workspace.customName = trimmed.isEmpty ? nil : trimmed
         changed()
     }
 
@@ -378,6 +399,8 @@ final class WorkspaceStore {
             var tabClaude: [SavedClaude?]?
             /// Per tab: the name the user gave it, if any.
             var tabNames: [String?]?
+            /// True when `name` is the user's own name (not a default like "Dork 2").
+            var isCustomName: Bool?
         }
         struct SavedClaude: Codable {
             var sessionID: String?
@@ -396,9 +419,10 @@ final class WorkspaceStore {
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             for item in saved.workspaces {
                 let folder = FileManager.default.fileExists(atPath: item.folder) ? item.folder : NSHomeDirectory()
-                // Earlier versions named the home workspace "Home".
-                let name = item.name == "Home" && folder == NSHomeDirectory() ? Self.defaultBaseName : item.name
-                let workspace = Workspace(id: item.id, name: name, folder: folder)
+                let workspace = Workspace(id: item.id, name: item.name, folder: folder)
+                // Files saved before custom names existed: default-looking names follow the tab title.
+                let looksDefault = item.name == "Home" || item.name.range(of: #"^Dork( [0-9]+)?$"#, options: .regularExpression) != nil
+                if item.isCustomName ?? !looksDefault { workspace.customName = item.name }
                 workspaces.append(workspace)
                 for (index, directory) in item.tabDirectories.enumerated() {
                     var cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
@@ -445,14 +469,15 @@ final class WorkspaceStore {
             workspaces: workspaces.map { workspace in
                 Saved.SavedWorkspace(
                     id: workspace.id,
-                    name: workspace.name,
+                    name: workspace.customName ?? workspace.name,
                     folder: workspace.folder,
                     tabDirectories: workspace.tabs.map(\.cwd),
                     activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID },
                     tabClaude: workspace.tabs.map { tab in
                         tab.agentSession.map { Saved.SavedClaude(sessionID: $0.sessionID, configDirectory: $0.configDirectory, directory: $0.directory) }
                     },
-                    tabNames: workspace.tabs.map(\.customTitle)
+                    tabNames: workspace.tabs.map(\.customTitle),
+                    isCustomName: workspace.customName != nil
                 )
             },
             activeWorkspaceID: activeWorkspaceID
