@@ -479,22 +479,34 @@ final class MemoryMeterView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         func track(_ y: CGFloat) -> NSRect { NSRect(x: 16, y: y, width: bounds.width - 32, height: 5) }
-        func drawTrack(_ rect: NSRect) {
-            NSColor(white: 1, alpha: 0.07).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5).fill()
-        }
-        let systemBar = track(32)
-        drawTrack(systemBar)
-        systemColor.setFill()
-        NSRect(x: systemBar.minX, y: systemBar.minY, width: systemBar.width * min(1, systemFraction), height: systemBar.height).fill()
+        func pill(_ rect: NSRect) -> NSBezierPath { NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2) }
 
+        // Mac memory: a rounded fill, both ends round.
+        let systemBar = track(32)
+        NSColor(white: 1, alpha: 0.07).setFill()
+        pill(systemBar).fill()
+        let systemWidth = systemBar.width * min(1, systemFraction)
+        if systemWidth > 0 {
+            systemColor.setFill()
+            pill(NSRect(x: systemBar.minX, y: systemBar.minY, width: max(systemWidth, systemBar.height), height: systemBar.height)).fill()
+        }
+
+        // Claude sessions: active then stale, drawn inside one rounded shape so both outer ends are round.
         let claudeBar = track(Self.rowHeight + 28)
-        drawTrack(claudeBar)
+        NSColor(white: 1, alpha: 0.07).setFill()
+        pill(claudeBar).fill()
         let activeWidth = claudeBar.width * min(1, activeFraction)
-        claudeColor.setFill()
-        NSRect(x: claudeBar.minX, y: claudeBar.minY, width: activeWidth, height: claudeBar.height).fill()
-        Theme.working.setFill()
-        NSRect(x: claudeBar.minX + activeWidth, y: claudeBar.minY, width: min(claudeBar.width - activeWidth, claudeBar.width * staleFraction), height: claudeBar.height).fill()
+        let staleWidth = min(claudeBar.width - activeWidth, claudeBar.width * staleFraction)
+        let filled = activeWidth + staleWidth
+        if filled > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            pill(NSRect(x: claudeBar.minX, y: claudeBar.minY, width: max(filled, claudeBar.height), height: claudeBar.height)).addClip()
+            claudeColor.setFill()
+            NSRect(x: claudeBar.minX, y: claudeBar.minY, width: max(activeWidth, staleWidth > 0 ? 0 : claudeBar.height), height: claudeBar.height).fill()
+            Theme.working.setFill()
+            NSRect(x: claudeBar.minX + activeWidth, y: claudeBar.minY, width: max(staleWidth, 0), height: claudeBar.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

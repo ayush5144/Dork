@@ -160,3 +160,6 @@
 - ViewDump: --show <section>
 - architecture.md (sidebar, memory tracking), performance.md rule 5, checklist.md updated
 
+## 2026-11-21 — Rounded memory bar fills
+
+- MemoryMeterView: fills are pills, both ends round (Claude bar clipped as one shape across active and stale)
