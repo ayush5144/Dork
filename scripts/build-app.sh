@@ -43,11 +43,11 @@ echo "Built $APP ($(du -sh $APP | cut -f1))"
 
 if [[ ${1:-} == --install ]]; then
   # Ask a running Dork to quit (it asks you first if something is running) and wait for it.
-  if pgrep -xq Dork; then
+  if pgrep -fq "/Applications/Dork.app/Contents/MacOS/Dork"; then
     osascript -e 'tell application id "dev.dork.Dork" to quit' >/dev/null 2>&1 || true
-    for _ in {1..40}; do pgrep -xq Dork || break; sleep 0.25; done
+    for _ in {1..40}; do pgrep -fq "/Applications/Dork.app/Contents/MacOS/Dork" || break; sleep 0.25; done
   fi
-  if pgrep -xq Dork; then echo "Dork is still open (a quit confirmation may be waiting). Quit it, then run again."; exit 1; fi
+  if pgrep -fq "/Applications/Dork.app/Contents/MacOS/Dork"; then echo "Dork is still open (a quit confirmation may be waiting). Quit it, then run again."; exit 1; fi
   rm -rf /Applications/Dork.app
   cp -R $APP /Applications/Dork.app
   # Make the new copy findable in Spotlight and Launchpad / Apps right away.
