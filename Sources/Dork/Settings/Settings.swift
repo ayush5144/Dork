@@ -26,8 +26,8 @@ enum Settings {
         static let `default`: RestoreSessions = .ready
         var title: String {
             switch self {
-            case .off: "Off"
-            case .ready: "Ready to resume (press Return)"
+            case .off: "Don't reopen"
+            case .ready: "Ready to resume (you press Return)"
             case .automatic: "Resume automatically"
             }
         }

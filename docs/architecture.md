@@ -69,14 +69,14 @@ The interactive layout mockup is [mockups/index.html](../mockups/index.html).
 
 ## Settings
 
-Settings (⌘,) has three sections, all stored through `Settings/Settings.swift`:
+Settings (⌘,) has three sections, all stored through `Settings/Settings.swift`. Each section is headed groups of settings written as plain sentences, with a short explanation under each; the window fits each section and its title names it.
 
-| Section | Setting | Default |
+| Section · group | Setting | Default |
 |---|---|---|
-| General | Claude sessions on launch: Off / Ready to resume / Resume automatically | Ready to resume |
-| Terminal | Scrollback limit per tab | 20 MB |
-| Agents | Stale session after | 24 hours idle |
-| Agents | Memory guardrail on/off, limit | On, 6 GB |
+| General · When Dork opens | Reopen Claude sessions: Don't reopen / Ready to resume / Resume automatically | Ready to resume |
+| Terminal · Scrollback | History kept per tab | 20 MB |
+| Claude · Idle sessions | Mark a session stale after | 24 hours idle |
+| Claude · Memory | Warn me when Claude sessions use too much memory; Warn above | On, 6 GB |
 
 - **Restoring sessions:** when Dork saves workspaces it records, per tab, the Claude session running in it (session ID, account `CLAUDE_CONFIG_DIR`, folder). On launch such a tab opens in that folder with `claude --resume <id>` typed at the prompt ("Ready to resume", press Return) or run ("Resume automatically").
 - **Typed input waits for the prompt:** text Dork types into a new tab (resume commands, New Claude Tab, `--run`) is sent shortly after the shell's first prompt, so it appears once instead of echoed before the shell starts.

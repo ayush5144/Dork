@@ -91,3 +91,8 @@
 - TerminalSearchBar and search events from libghostty (start, end, total, selected); ⌘F / ⌘G / ⇧⌘G in the Edit menu and palette
 - architecture.md: shortcuts and a Find in terminal note; checklist.md: item done
 
+## 2026-11-21 — Settings: crash fix and clearer wording
+
+- SettingsWindowController: fixed a crash when opening Settings (grid column configured before rows existed); rebuilt as headed groups with plain-sentence labels; sections General / Terminal / Claude; window fits each section
+- architecture.md: Settings table updated
+

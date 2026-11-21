@@ -1,17 +1,20 @@
 import AppKit
 
-/// Dork Settings (⌘,): General, Terminal and Agents sections in the standard macOS toolbar style.
+/// Dork Settings (⌘,): General, Terminal and Claude, in the standard macOS toolbar style.
+/// Each section is a list of headed groups; every setting reads as a plain sentence with a short
+/// explanation under it.
 @MainActor
 final class SettingsWindowController: NSWindowController {
     convenience init() {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
+        // The window title names the section you are in, like other Mac apps.
+        tabs.canPropagateSelectedChildViewControllerTitle = true
         tabs.addTabViewItem(Self.item("General", symbol: "gearshape", controller: GeneralSettingsViewController()))
         tabs.addTabViewItem(Self.item("Terminal", symbol: "terminal", controller: TerminalSettingsViewController()))
-        tabs.addTabViewItem(Self.item("Agents", symbol: "sparkles", controller: AgentSettingsViewController()))
+        tabs.addTabViewItem(Self.item("Claude", symbol: "sparkles", controller: ClaudeSettingsViewController()))
 
         let window = NSWindow(contentViewController: tabs)
-        window.title = "Dork Settings"
         window.styleMask = [.titled, .closable]
         window.appearance = NSAppearance(named: .darkAqua)
         window.toolbarStyle = .preference
@@ -21,48 +24,92 @@ final class SettingsWindowController: NSWindowController {
 
     private static func item(_ label: String, symbol: String, controller: NSViewController) -> NSTabViewItem {
         let item = NSTabViewItem(viewController: controller)
+        controller.title = label
         item.label = label
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         return item
     }
 }
 
-/// Shared layout for settings panes: a two-column grid of "Label:" and control, with help text below.
+/// Shared layout: headed groups of rows. A row is "Label   [control]" with help text underneath.
 @MainActor
 class SettingsPane: NSViewController {
-    private let grid = NSGridView()
+    private let stack = NSStackView()
+    private static let labelWidth: CGFloat = 190
+    private static let width: CGFloat = 580
 
     override func loadView() {
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowSpacing = 8
-        grid.columnSpacing = 10
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
         let root = NSView()
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(grid)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
         NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
-            grid.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
-            grid.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -28),
-            grid.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -22),
-            root.widthAnchor.constraint(equalToConstant: 560),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -28),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -24),
+            root.widthAnchor.constraint(equalToConstant: Self.width),
         ])
         view = root
         build()
+        // The window fits each section snugly and resizes when switching sections.
+        preferredContentSize = NSSize(width: Self.width, height: stack.fittingSize.height + 44)
     }
 
-    /// Subclasses add their rows here.
+    /// Subclasses add their groups and rows here.
     func build() {}
 
-    func addRow(_ label: String, _ control: NSView, help: String? = nil, spaced: Bool = false) {
-        let row = grid.addRow(with: [NSTextField(labelWithString: label), control])
-        if spaced, grid.numberOfRows > 1 { row.topPadding = 14 }
-        if let help {
-            let text = NSTextField(wrappingLabelWithString: help)
-            text.font = Theme.font(11)
-            text.textColor = .secondaryLabelColor
-            text.preferredMaxLayoutWidth = 360
-            grid.addRow(with: [NSGridCell.emptyContentView, text])
-        }
+    /// A group heading, e.g. "When Dork opens".
+    func addHeading(_ title: String) {
+        if !stack.arrangedSubviews.isEmpty { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
+        let label = NSTextField(labelWithString: title)
+        label.font = Theme.font(13, .semibold)
+        stack.addArrangedSubview(label)
+        stack.setCustomSpacing(8, after: label)
+    }
+
+    /// "Label   [control]" with optional help text aligned under the control.
+    func addRow(_ label: String, _ control: NSView, help: String? = nil) {
+        let title = NSTextField(labelWithString: label)
+        title.alignment = .right
+        title.textColor = .labelColor
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+        let row = NSStackView(views: [title, control])
+        row.orientation = .horizontal
+        row.alignment = .firstBaseline
+        row.spacing = 10
+        stack.addArrangedSubview(row)
+        if let help { addHelp(help) }
+    }
+
+    /// A control with no label of its own (a checkbox that reads as a sentence), aligned with the controls.
+    func addControl(_ control: NSView, help: String? = nil) {
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+        let row = NSStackView(views: [spacer, control])
+        row.orientation = .horizontal
+        row.spacing = 10
+        stack.addArrangedSubview(row)
+        if let help { addHelp(help) }
+    }
+
+    private func addHelp(_ text: String) {
+        let help = NSTextField(wrappingLabelWithString: text)
+        help.font = Theme.font(11)
+        help.textColor = .secondaryLabelColor
+        help.preferredMaxLayoutWidth = Self.width - 56 - Self.labelWidth - 10
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+        let row = NSStackView(views: [spacer, help])
+        row.orientation = .horizontal
+        row.spacing = 10
+        stack.addArrangedSubview(row)
+        stack.setCustomSpacing(12, after: row)
     }
 
     func popup(_ titles: [String], selected: Int, action: Selector) -> NSPopUpButton {
@@ -84,11 +131,12 @@ class SettingsPane: NSViewController {
 @MainActor
 final class GeneralSettingsViewController: SettingsPane {
     override func build() {
+        addHeading("When Dork opens")
         let restore = popup(Settings.RestoreSessions.allCases.map(\.title),
                             selected: Settings.RestoreSessions.allCases.firstIndex(of: Settings.restoreSessions) ?? 0,
                             action: #selector(restoreChanged(_:)))
-        addRow("Claude sessions on launch:", restore,
-               help: "Tabs that were running Claude when Dork quit. \"Ready to resume\" types the resume command and waits for you to press Return, so sessions don't all load into memory at once.")
+        addRow("Reopen Claude sessions:", restore,
+               help: "For tabs that were running Claude when Dork quit. \"Ready to resume\" types the resume command so you can press Return for the ones you want, instead of loading every session into memory at once.")
     }
 
     @objc private func restoreChanged(_ sender: NSPopUpButton) {
@@ -99,10 +147,12 @@ final class GeneralSettingsViewController: SettingsPane {
 @MainActor
 final class TerminalSettingsViewController: SettingsPane {
     override func build() {
+        addHeading("Scrollback")
         let scrollback = popup(Settings.ScrollbackLimit.allCases.map(\.title),
                                selected: Settings.ScrollbackLimit.allCases.firstIndex(of: Settings.scrollbackLimit) ?? 0,
                                action: #selector(scrollbackChanged(_:)))
-        addRow("Scrollback limit:", scrollback, help: "Per tab. Applies to new tabs. Full Claude conversations are always in History.")
+        addRow("History kept per tab:", scrollback,
+               help: "How much output you can scroll back through in each tab. Applies to new tabs. Full Claude conversations are always available in History.")
     }
 
     @objc private func scrollbackChanged(_ sender: NSPopUpButton) {
@@ -111,23 +161,27 @@ final class TerminalSettingsViewController: SettingsPane {
 }
 
 @MainActor
-final class AgentSettingsViewController: SettingsPane {
+final class ClaudeSettingsViewController: SettingsPane {
     private var limitPopup: NSPopUpButton?
 
     override func build() {
+        addHeading("Idle sessions")
         let stale = popup(Settings.staleChoicesHours.map { "\($0) hours idle" },
                           selected: Settings.staleChoicesHours.firstIndex(of: Settings.staleAfterHours) ?? 0,
                           action: #selector(staleChanged(_:)))
-        addRow("Stale session after:", stale, help: "Sessions idle this long are flagged in Agents and can be closed together.")
+        addRow("Mark a session stale after:", stale,
+               help: "Stale sessions are highlighted in Agents and can be closed together. Their conversations stay saved.")
 
-        let guardrail = checkbox("Warn when Claude sessions use too much memory", on: Settings.memoryGuardrailEnabled, action: #selector(guardrailToggled(_:)))
-        addRow("Memory guardrail:", guardrail, spaced: true)
+        addHeading("Memory")
+        let guardrail = checkbox("Warn me when Claude sessions use too much memory", on: Settings.memoryGuardrailEnabled, action: #selector(guardrailToggled(_:)))
+        addControl(guardrail)
         let limit = popup(Settings.memoryLimitChoicesGB.map { "\($0) GB" },
                           selected: Settings.memoryLimitChoicesGB.firstIndex(of: Settings.memoryLimitGB) ?? 0,
                           action: #selector(limitChanged(_:)))
         limit.isEnabled = Settings.memoryGuardrailEnabled
         limitPopup = limit
-        addRow("Limit:", limit, help: "All Claude sessions together, on this Mac. When they pass it, Dork notifies you once and offers to close stale sessions.")
+        addRow("Warn above:", limit,
+               help: "All Claude sessions on this Mac together, in Dork and other apps. Dork notifies you once when they pass this and offers to close stale ones.")
     }
 
     @objc private func staleChanged(_ sender: NSPopUpButton) {
