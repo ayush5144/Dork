@@ -18,7 +18,7 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 - Build: `swift build`
 - Run: `swift run Dork`
 - App: `scripts/build-app.sh` (add `--install` to copy to /Applications)
-- Check close behavior (debug builds only): `swift run Dork --self-test close /tmp/result.txt` drives four close scenarios and writes PASS or FAIL
+- Self-tests (debug builds only): `swift run Dork --self-test close /tmp/result.txt` (closing tabs and workspaces, when Dork asks) and `--self-test organize` (renaming, reordering). Each writes PASS or FAIL. Run both after touching tabs, workspaces or closing.
 - Check layout without screen access (debug builds only): `swift run Dork --dump-views /tmp/dork.png` saves the window as an image after 4 s; combine with `--run "<command>"`
 - Ghostty submodule: `git submodule update --init`; update steps in `docs/setup.md`
 

@@ -113,3 +113,11 @@
 - SelfTest (debug): `--self-test close` covers four close scenarios
 - architecture.md, CLAUDE.md updated
 
+## 2026-11-21 — App icon, renaming tabs, reordering tabs and workspaces
+
+- make-icon.swift: nerdy face with > < eyes in taped specs and an underscore smile
+- Tabs: double-click / right-click Rename, Close Other Tabs, drag to reorder; names saved (tabNames)
+- Workspaces: drag cards to reorder
+- SelfTest: `organize` suite
+- architecture.md (Center, sidebar), checklist.md, CLAUDE.md updated
+
