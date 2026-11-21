@@ -77,10 +77,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WorkspaceStore.shared.saveNow()
     }
 
+    /// Clicking the Dock icon after closing the window brings it back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         mainWindow?.showWindow(nil)
+        mainWindow?.window?.makeKeyAndOrderFront(nil)
         return true
     }
+
+    /// Closing the window keeps Dork and its sessions running; only ⌘Q quits.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil { settingsWindow = SettingsWindowController() }

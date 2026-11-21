@@ -68,6 +68,8 @@ Defined once, in `App/MainMenu.swift`.
 
 **Find in terminal** (⌘F) opens a bar at the top right of the terminal. It uses libghostty's own search: matches are highlighted in the scrollback, the bar shows "3 of 12", and switching tabs ends the search.
 
+**Closing the window is not quitting.** The red button (or ⌥⌘W) hides the window; Dork stays in the Dock and every shell and Claude session keeps running (hidden terminals don't draw; notifications still arrive). Clicking the Dock icon brings it back as it was. Only ⌘Q quits.
+
 Closing a tab, workspace or the app asks first when something other than an idle shell is running. A shell that hasn't shown its first prompt yet (still starting) closes without asking; after 10 seconds without a prompt the normal check applies.
 
 The interactive layout mockup is [mockups/index.html](../mockups/index.html).

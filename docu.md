@@ -135,3 +135,8 @@
 - Dork's zsh loader now loads libghostty's zsh integration (it was silently replaced by Dork's ZDOTDIR, breaking cwd reporting and busy detection); caught by the close self-test
 - SelfTest `drop`; architecture.md, CLAUDE.md updated
 
+## 2026-11-21 — Closing the window no longer quits
+
+- MainWindowController: red button hides the window; AppDelegate: Dock click reopens, last window closed does not quit; Window → Close Window (⌥⌘W)
+- SelfTest `window`; architecture.md, CLAUDE.md updated
+

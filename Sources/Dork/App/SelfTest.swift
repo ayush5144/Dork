@@ -14,6 +14,7 @@ enum SelfTest {
         if arguments[index + 1] == "organize" { organize(output: arguments[index + 2]); return }
         if arguments[index + 1] == "hooks" { hooks(output: arguments[index + 2]); return }
         if arguments[index + 1] == "drop" { drop(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "window" { window(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
         let output = arguments[index + 2]
         var lines: [String] = []
@@ -124,6 +125,45 @@ enum SelfTest {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Closing the window hides it and keeps sessions running; the Dock icon brings it back.
+    private static func window(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func mainWindow() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated { _ = store.addTab(initialInput: "sleep 60\n") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            MainActor.assumeIsolated {
+                let tabID = store.activeTab?.id
+                mainWindow()?.performClose(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    MainActor.assumeIsolated {
+                        check("window hidden", mainWindow()?.isVisible == false, "visible: \(mainWindow()?.isVisible ?? false)")
+                        check("app still running", true, "this line ran after closing")
+                        check("tab still open", tabID.flatMap(store.tab(id:)) != nil && store.activeTab?.needsConfirmBeforeClosing == true,
+                              "busy: \(store.activeTab?.needsConfirmBeforeClosing ?? false)")
+                        _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            MainActor.assumeIsolated {
+                                check("Dock click reopens", mainWindow()?.isVisible == true && store.activeTab?.id == tabID,
+                                      "visible: \(mainWindow()?.isVisible ?? false), same tab: \(store.activeTab?.id == tabID)")
+                                lines.append(failed ? "FAIL" : "PASS")
+                                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                                exit(failed ? 1 : 0)
                             }
                         }
                     }

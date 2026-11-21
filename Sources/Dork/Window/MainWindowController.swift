@@ -59,9 +59,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window?.addTitlebarAccessoryViewController(accessory)
     }
 
-    /// Dork is one window; closing it quits, with the same confirmation as ⌘Q.
+    /// Closing the window is not quitting: the window hides, Dork stays in the Dock, and every shell and
+    /// Claude session keeps running (hidden terminals stop drawing; "needs you" notifications still come).
+    /// Clicking the Dock icon brings it back as it was. ⌘Q quits, and asks first if something is running.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
+        sender.orderOut(nil)
         return false
     }
 }

@@ -65,6 +65,8 @@ enum MainMenu {
         item(agents, "Close Stale Sessions…", #selector(Split.closeStaleSessions(_:)), "")
 
         let window = submenu(in: bar, title: "Window")
+        // Hides the window; sessions keep running. (⌘W closes a tab, ⌘Q quits.)
+        item(window, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .option])
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(.separator())
