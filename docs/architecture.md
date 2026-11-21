@@ -10,44 +10,78 @@ Dork is a native macOS workspace for running AI coding agents (mainly Claude Cod
 | **App shell** | Window, left workspace sidebar, center tab bar and terminals, right panel (Files / Find / Agents / History), settings | Dork, in Swift + AppKit |
 | **Agent layer** | Knows what runs inside each tab: which tabs are Claude sessions, their state, memory, age and history | Dork |
 
+Shells start with a clean environment, as if Dork were opened from Finder (`App/LaunchEnvironment.swift`). Variables from whatever launched Dork (another terminal, Claude Code) are dropped, so Claude inside Dork never thinks it is nested.
+
 No Electron, and no web views in the main window.
 
 ## Layout
 
-- **Left sidebar:** list of workspaces. A workspace is a folder plus its tabs and is restored on relaunch. Each row shows state (working / needs you / idle), tab count, memory, stale count and open ports. A memory meter at the bottom shows the total memory of all Claude sessions, with stale sessions in a separate color.
-- **Center:** tab bar across the top, terminal below. Claude tabs show their state in the tab.
-- **Right panel:** Files (folder tree, live via FSEvents), Find (ripgrep over the workspace folder), Agents (session memory tracker), History (full Claude conversation from disk).
-- **Command palette:** ⌘K. ⌘B toggles the sidebar, ⌘\ toggles the right panel.
+All three panes are plain split-view panes that draw their own backgrounds. The system sidebar and inspector pane styles are not used: on macOS 26 they add materials and title-bar behavior that painted over Dork's colors and hid controls.
+
+- **Left sidebar:** workspaces. A workspace is a folder plus its tabs. Each row shows a state dot, name, ⌃1–⌃9 shortcut, state · tab count · Claude memory · stale count, and the folder. Click to switch, double-click to rename, right-click for New Tab Here, Rename, Reveal in Finder, Close. The memory meter at the bottom shows all Claude sessions against the Mac's RAM, stale memory in amber; clicking it opens Agents.
+- **Center:** tab bar and the active tab's terminal. Tabs are as wide as the sidebar minus a little and shrink when space runs out. Claude tabs show ✻ and a state dot. Middle-click or × closes a tab. A workspace with no tabs shows an empty state with New Tab.
+- **Right panel:** Files, Find, Agents, History. Every section fills the same container and scrolls inside it, so switching sections never changes the panel width.
+- **Command palette (⇧⌘P):** every command, workspace and tab, filtered as you type.
+- **Workspaces persist** in `~/.dork/workspaces.json` (names, folders, each tab's directory). On launch each tab reopens with a fresh shell in its directory.
+
+### Keyboard shortcuts
+
+Defined once, in `App/MainMenu.swift`.
+
+| Action | Shortcut |
+|---|---|
+| New tab / New Claude tab | ⌘T / ⌥⌘T |
+| Close tab / Close workspace | ⌘W / ⇧⌘W |
+| New workspace (choose folder) | ⌘N |
+| Next / previous tab | ⇧⌘] / ⇧⌘[ |
+| Move tab right / left | ⌥⇧⌘] / ⌥⇧⌘[ |
+| Tab 1–8, last tab | ⌘1–⌘8, ⌘9 |
+| Workspace 1–9 | ⌃1–⌃9 |
+| Next / previous workspace | ⌥⌘↓ / ⌥⌘↑ |
+| Files / Find / Agents / History | ⇧⌘E / ⇧⌘F / ⇧⌘A / ⇧⌘H |
+| Hide sidebar / right panel | ⌘B / ⌘\ |
+| Command palette | ⇧⌘P |
+| Clear screen | ⌘K |
+| Font bigger / smaller / reset | ⌘+ / ⌘- / ⌘0 |
+| Settings | ⌘, |
+
+Closing a tab, workspace or the app asks first when something other than an idle shell is running.
 
 The interactive layout mockup is [mockups/index.html](../mockups/index.html).
+
 
 ## Agent layer
 
 ### Where its data comes from
 
-1. **Claude Code hooks** (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionEnd`). A small hook command sends one JSON line per event to Dork's local socket (see [security.md](security.md)). This gives session state with no polling.
-2. **Claude Code's status line JSON:** model, context use, cost.
-3. **Transcripts** in `~/.claude/projects/` (or the active `CLAUDE_CONFIG_DIR`): the full conversation, read for the History view.
-4. **The process table:** each Claude tab's PID, its memory (physical footprint) and how long it has been alive.
+No Claude Code hooks or config changes are needed. Every 5 seconds, on a background queue, Dork reads (`Agents/AgentMonitor.swift`, `Agents/ProcessScanner.swift`, ~2 ms):
+
+1. **The process table:** every Claude process attached to a terminal, in any app, with its memory (the Claude process plus its helpers, such as MCP servers) and start time.
+2. **`DORK_TAB_ID`:** each Dork tab's shell gets this variable, and Claude inherits it, so Dork knows which tab a session runs in.
+3. **Session ID and account:** Claude exports `CLAUDE_CODE_SESSION_ID` to the helpers it starts; `CLAUDE_CONFIG_DIR` comes from Claude's own environment. Together they locate the transcript.
+4. **Terminal activity:** the last input and output times of the session's terminal device, the same signal `w` uses for idle time.
+5. **Notifications from the terminal:** a desktop notification or bell from a tab that is not in front marks it "needs you", shows a macOS notification (Dork.app only) and adds to the Dock badge.
+
 
 ### Session states
 
-| State | Meaning | Set by |
+| State | Meaning | Detected by |
 |---|---|---|
-| Working | Claude is running a turn | `UserPromptSubmit`, `PreToolUse` |
-| Needs you | Waiting on a permission prompt or your input | `Notification` |
-| Idle | Turn finished | `Stop` |
-| Closed · saved | Process ended; conversation still on disk, can be resumed | process exit / `SessionEnd` |
+| Working | Claude is printing | Terminal output in the last 4 seconds |
+| Needs you | Claude asked for attention | Desktop notification or bell while the tab was not in front; cleared when you view or type in the tab |
+| Idle | Nothing happening | Neither of the above |
+| Stale | Idle longer than the setting (default 24 h) | Last terminal input/output |
+| Closed · saved | Dork ended the process; the conversation is on disk | Agents panel |
+
 
 ### Session memory tracking
 
-- Dork reads each Claude process's memory about every 5 seconds. That is a cheap kernel call, not a scan.
-- A session is **stale** when it has been idle for more than 24 hours (configurable).
-- The Agents panel lists every session with memory, age and state, sortable by memory, age or state.
-- **Close** ends the process after an inline confirmation. The conversation stays saved, and **Resume** starts `claude --resume` for it in a fresh, smaller process.
-- **Close N stale** closes all stale sessions at once and shows how much memory it frees.
+- The Agents panel lists every Claude session on the Mac (Dork's and other apps'), sortable by memory, age or state, with Go to Tab and Close.
+- **Close** confirms in a sheet, then sends the process SIGTERM. The session moves to "Closed · conversations saved" with **Resume**, which opens a tab running `claude --resume <id>` in its folder (with its account's `CLAUDE_CONFIG_DIR` when that is not the default).
+- **Close N stale** closes every stale session after one confirmation and shows how much memory it frees.
 
 A process and a session are different things. A process is the running `claude` program, which holds memory until it exits. A session is the conversation, which is saved on disk and outlives the process.
+
 
 ## Scrollback and History
 
@@ -62,4 +96,4 @@ Every Claude conversation exists in two places, and Dork uses both.
 
 - **How Settings reach the terminal:** libghostty only reads config from files, so Dork writes `~/.dork/terminal.conf` from its Settings (scrollback cap, colors, padding) and loads only that file. It does not read Ghostty's own config. When Settings change, the file is rewritten and libghostty reloads it.
 - **Scrollback cap** is a setting (Settings → Terminal). Dork default: **20 MB per tab**. Ghostty's own default is 50 MB. Ghostty compresses idle old scrollback, and a changed cap only applies to **new** tabs. Ghostty 1.4 names: `scrollback-limit-bytes`, plus an optional `scrollback-limit-lines`.
-- **History view** reads the transcript from disk and shows the whole conversation from the first message, searchable, loading only what is on screen. Use it for reading old chats; use scrollback for "scroll up a bit".
+- **History view** lists conversations started in the workspace's folder across all Claude accounts (`~/.claude` and `~/.claude-accounts/*`), with the active tab's live session first. Opening one reads the transcript on a background queue and shows your messages, Claude's replies and one line per tool, searchable, with Resume in New Tab. Use it for reading old chats; use scrollback for "scroll up a bit".

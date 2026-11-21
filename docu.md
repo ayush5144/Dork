@@ -23,3 +23,13 @@
 - architecture.md: Settings reach the terminal through ~/.dork/terminal.conf
 - security.md: paste and clipboard confirmation rules
 - CLAUDE.md and README.md: libghostty build command; CLAUDE.md: callback threading rule
+
+## 2026-11-21 — Full app: tabs, workspaces, panels, agent layer, Dork.app
+
+- New: Model/ (workspaces, tabs, notifications), Agents/ (process scanner, monitor, transcripts), Files/Find/Agents/History panels, tab bar, command palette, full menu, LaunchEnvironment, scripts/build-app.sh
+- architecture.md: Layout and shortcuts rewritten; agent data sources, session states and memory tracking now describe the hook-free design; History and clean environment added
+- security.md: hook socket rule replaced by private ~/.dork files and read-only process inspection; clean environment and ad-hoc signing added
+- performance.md: release baseline and agent scan cost; rule 5 updated
+- roadmap.md: status for milestones 1–4 and what is left
+- setup.md, README.md, CLAUDE.md: app build, --run, structure and UI conventions
+

@@ -1,35 +1,282 @@
 import AppKit
 
-/// Left sidebar. Placeholder content until milestone 2 (workspaces) and 4 (memory meter).
+/// Left sidebar: workspaces, and a memory meter for all Claude sessions.
 @MainActor
-final class WorkspaceSidebarViewController: NSViewController {
+final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    private let table = NSTableView()
+    private let meter = MemoryMeterView()
+    private var isUpdatingSelection = false
+
     override func loadView() {
-        let header = Theme.label("WORKSPACES", size: 11, weight: .medium, color: Theme.faint)
-        let name = Theme.label("dork", weight: .semibold)
-        let path = Theme.label(FileManager.default.currentDirectoryPath.replacingOccurrences(of: NSHomeDirectory(), with: "~"), size: 11, color: Theme.faint, mono: true)
-        let row = NSStackView(views: [name, path])
-        row.orientation = .vertical
-        row.alignment = .leading
-        row.spacing = 2
+        let root = FilledView(Theme.panel)
 
-        let meter = Theme.label("Claude sessions: tracked from milestone 4", size: 11, color: Theme.faint)
+        let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
+        let addButton = Theme.iconButton("plus", tooltip: "New Workspace (⌘N)", action: #selector(MainSplitViewController.newWorkspace(_:)), target: nil)
 
-        let stack = NSStackView(views: [header, row, NSView(), meter])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 14, right: 14)
-        stack.setHuggingPriority(.defaultLow, for: .vertical)
+        let column = NSTableColumn(identifier: .init("workspace"))
+        table.addTableColumn(column)
+        table.headerView = nil
+        // Plain style: no automatic side insets, so rows span the sidebar.
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.rowHeight = Theme.sidebarRowHeight
+        table.intercellSpacing = NSSize(width: 0, height: 4)
+        table.selectionHighlightStyle = .none
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(renameClicked)
+        let menu = NSMenu()
+        menu.delegate = self
+        table.menu = menu
 
-        let root = NSView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+
+        meter.onClick = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
+
+        for view in [header, addButton, scroll, meter] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            addButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            addButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            addButton.widthAnchor.constraint(equalToConstant: 22),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
+            scroll.bottomAnchor.constraint(equalTo: meter.topAnchor),
+            meter.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            meter.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            meter.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            meter.heightAnchor.constraint(equalToConstant: 64),
         ])
         view = root
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(reload), name: WorkspaceStore.didChange, object: nil)
+        center.addObserver(self, selector: #selector(reload), name: AgentMonitor.didUpdate, object: nil)
     }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reload()
+    }
+
+    @objc private func reload() {
+        let workspaces = WorkspaceStore.shared.workspaces
+        if table.numberOfRows == workspaces.count {
+            // Update rows in place: no flicker, scroll position kept.
+            for (row, workspace) in workspaces.enumerated() {
+                (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.configure(workspace, index: row, active: isActive(workspace))
+            }
+        } else {
+            table.reloadData()
+        }
+        meter.update()
+    }
+
+    private func isActive(_ workspace: Workspace) -> Bool { workspace.id == WorkspaceStore.shared.activeWorkspace?.id }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { WorkspaceStore.shared.workspaces.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let view = tableView.makeView(withIdentifier: WorkspaceRowView.identifier, owner: self) as? WorkspaceRowView ?? WorkspaceRowView()
+        let workspace = WorkspaceStore.shared.workspaces[row]
+        view.configure(workspace, index: row, active: isActive(workspace))
+        return view
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        let workspaces = WorkspaceStore.shared.workspaces
+        if workspaces.indices.contains(row) { WorkspaceStore.shared.select(workspaces[row]) }
+        return false
+    }
+
+    // MARK: Context menu
+
+    private var clickedWorkspace: Workspace? {
+        let row = table.clickedRow
+        let workspaces = WorkspaceStore.shared.workspaces
+        return workspaces.indices.contains(row) ? workspaces[row] : nil
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard clickedWorkspace != nil else {
+            menu.addItem(withTitle: "New Workspace…", action: #selector(MainSplitViewController.newWorkspace(_:)), keyEquivalent: "")
+            return
+        }
+        menu.addItem(withTitle: "New Tab Here", action: #selector(newTabClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Reveal in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Close Workspace", action: #selector(closeClicked), keyEquivalent: "").target = self
+    }
+
+    @objc private func newTabClicked() {
+        guard let workspace = clickedWorkspace else { return }
+        WorkspaceStore.shared.addTab(to: workspace, cwd: workspace.folder)
+    }
+
+    @objc private func renameClicked() {
+        guard let workspace = clickedWorkspace ?? WorkspaceStore.shared.activeWorkspace else { return }
+        (parent as? MainSplitViewController)?.rename(workspace)
+    }
+
+    @objc private func revealClicked() {
+        guard let workspace = clickedWorkspace else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.folder)
+    }
+
+    @objc private func closeClicked() {
+        guard let workspace = clickedWorkspace else { return }
+        (parent as? MainSplitViewController)?.requestClose(workspace)
+    }
+}
+
+/// One workspace row: state dot, name, shortcut, state · tabs · memory · stale, folder.
+@MainActor
+final class WorkspaceRowView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("WorkspaceRow")
+
+    private let dot = StatusDot()
+    private let name = Theme.label("", size: 13, weight: .semibold)
+    private let shortcut = Theme.label("", size: 11, color: Theme.faint, mono: true)
+    private let meta = Theme.label("", size: 11.5, color: Theme.muted)
+    private let path = Theme.label("", size: 11, color: Theme.faint, mono: true)
+    private var active = false
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        wantsLayer = true
+        layer?.cornerRadius = Theme.cornerRadius
+        for view in [dot, name, shortcut, meta, path] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            dot.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 8),
+            dot.heightAnchor.constraint(equalToConstant: 8),
+            name.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            name.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            shortcut.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 6),
+            shortcut.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            shortcut.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            meta.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            meta.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            meta.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2),
+            path.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            path.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            path.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 1),
+        ])
+        shortcut.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ workspace: Workspace, index: Int, active: Bool) {
+        self.active = active
+        let state = workspace.agentState
+        dot.color = Theme.color(for: state)
+        name.stringValue = workspace.name
+        shortcut.stringValue = index < 9 ? "⌃\(index + 1)" : ""
+
+        var parts: [String] = []
+        if state != .shell { parts.append(state.label) }
+        parts.append(workspace.tabs.count == 1 ? "1 tab" : "\(workspace.tabs.count) tabs")
+        let memory = workspace.agentMemory
+        if memory > 0 { parts.append(Format.memory(memory)) }
+        let stale = workspace.staleCount
+        if stale > 0 { parts.append("\(stale) stale") }
+        meta.stringValue = parts.joined(separator: " · ")
+        meta.textColor = state == .needsYou ? Theme.needsYou : (state == .working ? Theme.working : Theme.muted)
+
+        path.stringValue = Format.path(workspace.folder)
+        toolTip = workspace.folder
+        setAccessibilityLabel("Workspace \(workspace.name), \(meta.stringValue)")
+        layer?.backgroundColor = active ? Theme.accentFill.cgColor : NSColor.clear.cgColor
+        layer?.borderWidth = active ? 1 : 0
+        layer?.borderColor = Theme.accent.withAlphaComponent(0.35).cgColor
+    }
+}
+
+/// "Claude sessions: 2.8 GB / 16 GB" with stale memory shown separately. Click opens Agents.
+@MainActor
+final class MemoryMeterView: NSView {
+    var onClick: (() -> Void)?
+
+    private let title = Theme.label("Claude sessions", size: 12, color: Theme.muted)
+    private let total = Theme.label("", size: 12, weight: .semibold)
+    private let detail = Theme.label("", size: 11, color: Theme.faint)
+    private var activeFraction: CGFloat = 0
+    private var staleFraction: CGFloat = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for view in [title, total, detail] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        total.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            total.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            total.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: total.leadingAnchor, constant: -8),
+            detail.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            detail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+        toolTip = "Open Agents (⌘⇧A)"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update() {
+        let monitor = AgentMonitor.shared
+        let ram = Double(ProcessInfo.processInfo.physicalMemory)
+        let all = monitor.totalMemory
+        let stale = monitor.staleSessions.reduce(0) { $0 + $1.memory }
+        activeFraction = CGFloat(Double(all - stale) / ram)
+        staleFraction = CGFloat(Double(stale) / ram)
+        total.stringValue = "\(Format.memory(all)) / \(Format.memory(UInt64(ram)))"
+        let count = monitor.sessions.count
+        detail.stringValue = count == 0 ? "None running" : "\(count) running" + (stale > 0 ? " · \(Format.memory(stale)) stale" : "")
+        detail.textColor = stale > 0 ? Theme.working : Theme.faint
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.border.setFill()
+        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
+        let bar = NSRect(x: 16, y: 24, width: bounds.width - 32, height: 5)
+        NSColor(white: 1, alpha: 0.07).setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 2.5, yRadius: 2.5).fill()
+        let activeWidth = bar.width * min(1, activeFraction)
+        let staleWidth = min(bar.width - activeWidth, bar.width * staleFraction)
+        Theme.accent.setFill()
+        NSRect(x: bar.minX, y: bar.minY, width: activeWidth, height: bar.height).fill()
+        Theme.working.setFill()
+        NSRect(x: bar.minX + activeWidth, y: bar.minY, width: staleWidth, height: bar.height).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }

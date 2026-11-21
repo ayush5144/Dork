@@ -1,8 +1,10 @@
 import AppKit
+import GhosttyKit
 
 @main
 struct DorkMain {
     @MainActor static func main() {
+        LaunchEnvironment.sanitize()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -26,13 +28,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        AttentionNotifier.setUp()
+        WorkspaceStore.shared.restore()
+        AgentMonitor.shared.start()
+        openTabFromCommandLine()
+
         let controller = MainWindowController()
         controller.showWindow(nil)
         mainWindow = controller
         NSApp.activate()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// `Dork --run "<command>"` opens a new tab in the active workspace running that command.
+    private func openTabFromCommandLine() {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--run"), arguments.indices.contains(index + 1) else { return }
+        WorkspaceStore.shared.addTab(initialInput: arguments[index + 1] + "\n")
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let busy = WorkspaceStore.shared.allTabs.filter { $0.surface.needsConfirmBeforeClosing }
+        guard !busy.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit Dork?"
+        let claude = busy.filter { $0.agentSession != nil }.count
+        alert.informativeText = "\(busy.count) tab\(busy.count == 1 ? " has" : "s have") a running process"
+            + (claude > 0 ? ", including \(claude) Claude session\(claude == 1 ? "" : "s")" : "")
+            + ". Quitting ends them. Claude conversations stay saved and can be resumed from History."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        WorkspaceStore.shared.saveNow()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        mainWindow?.showWindow(nil)
+        return true
+    }
 
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil { settingsWindow = SettingsWindowController() }

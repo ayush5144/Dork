@@ -1,0 +1,49 @@
+#!/bin/zsh
+# Builds Dork.app (release) into build/ and, with --install, copies it to /Applications.
+set -euo pipefail
+cd "${0:A:h}/.."
+
+GHOSTTY=vendor/ghostty
+APP=build/Dork.app
+
+if [[ ! -d $GHOSTTY/macos/GhosttyKit.xcframework ]]; then
+  echo "Building libghostty…"
+  (cd $GHOSTTY && zig build -Demit-xcframework=true -Demit-macos-app=false -Dxcframework-target=native -Doptimize=ReleaseFast)
+fi
+
+echo "Building Dork (release)…"
+swift build -c release
+
+echo "Assembling $APP…"
+rm -rf $APP
+mkdir -p $APP/Contents/MacOS $APP/Contents/Resources/ghostty
+cp .build/release/Dork $APP/Contents/MacOS/Dork
+cp Resources/Info.plist $APP/Contents/Info.plist
+# libghostty's shell integration and terminfo (found next to the app's Resources/ghostty).
+cp -R $GHOSTTY/zig-out/share/ghostty/shell-integration $APP/Contents/Resources/ghostty/
+cp -R $GHOSTTY/zig-out/share/terminfo $APP/Contents/Resources/terminfo
+
+if [[ ! -f build/Dork.icns ]]; then
+  ICONSET=build/Dork.iconset
+  mkdir -p $ICONSET
+  swift scripts/make-icon.swift build/icon-1024.png
+  for s in 16 32 128 256 512; do
+    sips -z $s $s build/icon-1024.png --out $ICONSET/icon_${s}x${s}.png >/dev/null
+    sips -z $((s*2)) $((s*2)) build/icon-1024.png --out $ICONSET/icon_${s}x${s}@2x.png >/dev/null
+  done
+  iconutil -c icns $ICONSET -o build/Dork.icns
+  rm -rf $ICONSET build/icon-1024.png
+fi
+cp build/Dork.icns $APP/Contents/Resources/Dork.icns
+
+# Ad-hoc signature: runs on this Mac without using a keychain certificate (no password prompts).
+codesign --force --deep --sign - $APP
+
+echo "Built $APP ($(du -sh $APP | cut -f1))"
+
+if [[ ${1:-} == --install ]]; then
+  if pgrep -xq Dork; then echo "Quit Dork before installing."; exit 1; fi
+  rm -rf /Applications/Dork.app
+  cp -R $APP /Applications/Dork.app
+  echo "Installed /Applications/Dork.app"
+fi

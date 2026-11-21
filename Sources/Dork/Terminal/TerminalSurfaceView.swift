@@ -7,64 +7,107 @@ import GhosttyKit
 final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     /// The libghostty surface. Read from libghostty's callback threads, so not actor-isolated.
     nonisolated(unsafe) private(set) var surface: ghostty_surface_t?
+    /// Passed to libghostty as userdata and resolved through SurfaceRegistry. Never reused.
+    nonisolated(unsafe) private(set) var token = 0
 
     var onTitleChange: ((String) -> Void)?
+    var onPwdChange: ((String) -> Void)?
+    var onNotification: ((String, String) -> Void)?
+    var onBell: (() -> Void)?
+    var onUserInput: (() -> Void)?
+    var onFocus: (() -> Void)?
     var onProcessExit: (() -> Void)?
 
     private var markedText = NSMutableAttributedString()
     /// Non-nil only while handling keyDown; collects text the input method commits.
     private var keyTextAccumulator: [String]?
     private var trackingArea: NSTrackingArea?
+    /// False while the tab is not on screen. Hidden terminals keep running but stop drawing.
+    private var isShown = true
 
-    init(workingDirectory: String?) {
+    /// - Parameters:
+    ///   - tabID: exported to the shell as `DORK_TAB_ID`, so Dork can tell which tab a process belongs to.
+    ///   - initialInput: typed into the shell once it starts (for example `claude --resume <id>`).
+    init(workingDirectory: String, tabID: UUID, initialInput: String? = nil) {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        createSurface(workingDirectory: workingDirectory)
+        token = SurfaceRegistry.shared.register(self)
+        createSurface(workingDirectory: workingDirectory, tabID: tabID, initialInput: initialInput)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        SurfaceRegistry.shared.remove(token)
         if let surface { ghostty_surface_free(surface) }
     }
 
-    private func createSurface(workingDirectory: String?) {
+    private func createSurface(workingDirectory: String, tabID: UUID, initialInput: String?) {
         guard let app = GhosttyRuntime.shared.app else { return }
         var config = ghostty_surface_config_new()
         config.platform_tag = GHOSTTY_PLATFORM_MACOS
         config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(nsview: Unmanaged.passUnretained(self).toOpaque()))
-        config.userdata = Unmanaged.passUnretained(self).toOpaque()
+        config.userdata = UnsafeMutableRawPointer(bitPattern: token)
         config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
-        config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
+        config.context = GHOSTTY_SURFACE_CONTEXT_TAB
 
-        if let workingDirectory {
-            surface = workingDirectory.withCString { cwd in
-                config.working_directory = cwd
-                return ghostty_surface_new(app, &config)
-            }
-        } else {
-            surface = ghostty_surface_new(app, &config)
+        // C strings that must stay alive until ghostty_surface_new returns.
+        let cwd = strdup(workingDirectory)
+        let envKey = strdup("DORK_TAB_ID")
+        let envValue = strdup(tabID.uuidString)
+        let input = initialInput.map { strdup($0) }
+        defer {
+            free(cwd)
+            free(envKey)
+            free(envValue)
+            if let input { free(input) }
         }
+
+        var env = [ghostty_env_var_s(key: envKey, value: envValue)]
+        config.working_directory = UnsafePointer(cwd)
+        if let input { config.initial_input = UnsafePointer(input) }
+        surface = env.withUnsafeMutableBufferPointer { buffer in
+            config.env_vars = buffer.baseAddress
+            config.env_var_count = buffer.count
+            return ghostty_surface_new(app, &config)
+        }
+        if let surface { SurfaceRegistry.shared.setSurface(surface, for: token) }
     }
 
-    // MARK: - Lookup from callbacks
-
-    static func from(address: Int) -> TerminalSurfaceView? {
-        guard let pointer = UnsafeMutableRawPointer(bitPattern: address) else { return nil }
-        return Unmanaged<TerminalSurfaceView>.fromOpaque(pointer).takeUnretainedValue()
-    }
-
-    nonisolated static func surface(fromUserdata userdata: UnsafeMutableRawPointer?) -> ghostty_surface_t? {
-        guard let userdata else { return nil }
-        return Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue().surface
-    }
+    // MARK: - Events from libghostty (main thread)
 
     func titleDidChange(_ title: String) { onTitleChange?(title) }
+    func pwdDidChange(_ pwd: String) { onPwdChange?(pwd) }
+    func didReceiveNotification(title: String, body: String) { onNotification?(title, body) }
+    func bellDidRing() { onBell?() }
     func processDidExit() { onProcessExit?() }
+
+    /// True if closing this terminal would kill something other than an idle shell.
+    var needsConfirmBeforeClosing: Bool {
+        guard let surface else { return false }
+        return ghostty_surface_needs_confirm_quit(surface)
+    }
+
+    func performBinding(_ name: String) {
+        guard let surface else { return }
+        _ = ghostty_surface_binding_action(surface, name, UInt(name.utf8.count))
+    }
+
+    /// Types text into the terminal as if pasted, without a trailing newline.
+    func insertPlainText(_ text: String) {
+        guard let surface else { return }
+        text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
+    }
 
     // MARK: - Size, scale, screen, visibility
 
     override var acceptsFirstResponder: Bool { true }
+
+    func setShown(_ shown: Bool) {
+        isShown = shown
+        isHidden = !shown
+        updateOcclusion()
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -89,10 +132,10 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
         guard let window else { return }
-        center.addObserver(self, selector: #selector(occlusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        center.addObserver(self, selector: #selector(windowOcclusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         center.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
         screenChanged()
-        occlusionChanged()
+        updateOcclusion()
     }
 
     @objc private func screenChanged() {
@@ -104,10 +147,12 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         updateSurfaceSize()
     }
 
-    /// Hidden windows stop drawing.
-    @objc private func occlusionChanged() {
-        guard let surface, let window else { return }
-        ghostty_surface_set_occlusion(surface, window.occlusionState.contains(.visible))
+    @objc private func windowOcclusionChanged() { updateOcclusion() }
+
+    private func updateOcclusion() {
+        guard let surface else { return }
+        let windowVisible = window?.occlusionState.contains(.visible) ?? false
+        ghostty_surface_set_occlusion(surface, isShown && windowVisible)
     }
 
     private func updateContentScale() {
@@ -127,7 +172,10 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
-        if accepted, let surface { ghostty_surface_set_focus(surface, true) }
+        if accepted, let surface {
+            ghostty_surface_set_focus(surface, true)
+            onFocus?()
+        }
         return accepted
     }
 
@@ -140,6 +188,7 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Keyboard
 
     override func keyDown(with event: NSEvent) {
+        onUserInput?()
         guard surface != nil else { interpretKeyEvents([event]); return }
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
         let hadMarkedText = markedText.length > 0
@@ -238,11 +287,6 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     @objc func copy(_ sender: Any?) { performBinding("copy_to_clipboard") }
     @objc func paste(_ sender: Any?) { performBinding("paste_from_clipboard") }
     @objc override func selectAll(_ sender: Any?) { performBinding("select_all") }
-
-    private func performBinding(_ name: String) {
-        guard let surface else { return }
-        _ = ghostty_surface_binding_action(surface, name, UInt(name.utf8.count))
-    }
 
     // MARK: - Mouse
 

@@ -1,21 +1,187 @@
 import AppKit
 
-/// Colors shared with mockups/index.html.
+/// Dork's design rules in one place. Every view takes colors, fonts and sizes from here.
 @MainActor
 enum Theme {
-    static let background = NSColor(srgbRed: 0x15 / 255, green: 0x16 / 255, blue: 0x1c / 255, alpha: 1)
-    static let panel = NSColor(srgbRed: 0x1a / 255, green: 0x1b / 255, blue: 0x22 / 255, alpha: 1)
-    static let border = NSColor(srgbRed: 0x2a / 255, green: 0x2c / 255, blue: 0x37 / 255, alpha: 1)
-    static let text = NSColor(srgbRed: 0xd8 / 255, green: 0xda / 255, blue: 0xe3 / 255, alpha: 1)
-    static let muted = NSColor(srgbRed: 0x86 / 255, green: 0x8b / 255, blue: 0xa0 / 255, alpha: 1)
-    static let faint = NSColor(srgbRed: 0x5b / 255, green: 0x60 / 255, blue: 0x74 / 255, alpha: 1)
-    static let accent = NSColor(srgbRed: 0x8e / 255, green: 0xa4 / 255, blue: 0xff / 255, alpha: 1)
+    // MARK: Colors (match mockups/index.html)
+    static let background = rgb(0x15161c)
+    static let panel = rgb(0x1a1b22)
+    static let panelRaised = rgb(0x1f2029)
+    static let border = rgb(0x2a2c37)
+    static let text = rgb(0xd8dae3)
+    static let muted = rgb(0x868ba0)
+    static let faint = rgb(0x5b6074)
+    static let accent = rgb(0x8ea4ff)
+    static let accentFill = rgb(0x8ea4ff).withAlphaComponent(0.14)
+    static let working = rgb(0xf2b84b)
+    static let needsYou = rgb(0xff7a6b)
+    static let idle = rgb(0x6f7489)
+    static let ok = rgb(0x6fcf97)
+    static let claude = rgb(0xe08a5f)
 
-    static func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = Theme.text, mono: Bool = false) -> NSTextField {
+    // MARK: Sizes
+    static let tabBarHeight: CGFloat = 36
+    static let panelHeaderHeight: CGFloat = 36
+    static let sidebarRowHeight: CGFloat = 62
+    static let cornerRadius: CGFloat = 7
+    static let padding: CGFloat = 12
+
+    // MARK: Fonts
+    static func font(_ size: CGFloat = 13, _ weight: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: size, weight: weight) }
+    static func mono(_ size: CGFloat = 12, _ weight: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: size, weight: weight) }
+
+    static func label(_ text: String = "", size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = Theme.text, mono: Bool = false) -> NSTextField {
         let field = NSTextField(labelWithString: text)
-        field.font = mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+        field.font = mono ? Theme.mono(size, weight) : Theme.font(size, weight)
         field.textColor = color
         field.lineBreakMode = .byTruncatingTail
+        field.maximumNumberOfLines = 1
+        // Labels never push panels wider; they truncate instead.
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return field
+    }
+
+    /// A borderless text button in the panel style.
+    static func button(_ title: String, symbol: String? = nil, action: Selector?, target: AnyObject?) -> NSButton {
+        let button = NSButton(title: title, target: target, action: action)
+        button.bezelStyle = .accessoryBarAction
+        button.isBordered = false
+        button.font = Theme.font(12)
+        button.contentTintColor = Theme.muted
+        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+            button.image = image
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button.imageScaling = .scaleProportionallyDown
+        }
+        button.toolTip = title.isEmpty ? nil : title
+        return button
+    }
+
+    static func iconButton(_ symbol: String, tooltip: String, action: Selector?, target: AnyObject?) -> NSButton {
+        let button = Theme.button("", symbol: symbol, action: action, target: target)
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
+        return button
+    }
+
+    static func color(for state: AgentState) -> NSColor {
+        switch state {
+        case .working: working
+        case .needsYou: needsYou
+        case .idle: idle
+        case .stale: working
+        case .shell: faint
+        }
+    }
+
+    private static func rgb(_ hex: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+    }
+}
+
+/// What a tab or workspace is doing, for dots and labels.
+enum AgentState {
+    case working, needsYou, idle, stale, shell
+
+    var label: String {
+        switch self {
+        case .working: "Working"
+        case .needsYou: "Needs you"
+        case .idle: "Idle"
+        case .stale: "Stale"
+        case .shell: "Shell"
+        }
+    }
+
+    /// Lower sorts first.
+    var priority: Int {
+        switch self {
+        case .needsYou: 0
+        case .working: 1
+        case .idle: 2
+        case .stale: 3
+        case .shell: 4
+        }
+    }
+}
+
+@MainActor
+enum Format {
+    static func memory(_ bytes: UInt64) -> String {
+        let mb = Double(bytes) / 1_048_576
+        return mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : String(format: "%.0f MB", mb)
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        switch seconds {
+        case ..<60: "now"
+        case ..<3600: "\(Int(seconds / 60))m"
+        case ..<(48 * 3600): "\(Int(seconds / 3600))h"
+        default: "\(Int(seconds / 86400))d"
+        }
+    }
+
+    static func path(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+
+    static func date(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+/// A small filled circle used for state everywhere.
+final class StatusDot: NSView {
+    var color: NSColor = Theme.idle { didSet { needsDisplay = true } }
+    var hollow = false { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 8, height: 8) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(ovalIn: rect)
+        if hollow {
+            Theme.faint.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        } else {
+            color.setFill()
+            path.fill()
+        }
+    }
+}
+
+/// A plain view with a solid background color.
+final class FilledView: NSView {
+    var fillColor: NSColor { didSet { layer?.backgroundColor = fillColor.cgColor } }
+
+    init(_ color: NSColor) {
+        fillColor = color
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = color.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = fillColor.cgColor }
+}
+
+extension NSView {
+    /// Pins this view to all edges of `container`.
+    func pin(to container: NSView, insets: NSEdgeInsets = NSEdgeInsets()) {
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: container.topAnchor, constant: insets.top),
+            leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: insets.left),
+            trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -insets.right),
+            bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -insets.bottom),
+        ])
     }
 }

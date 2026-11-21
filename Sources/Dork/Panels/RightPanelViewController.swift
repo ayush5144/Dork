@@ -1,49 +1,125 @@
 import AppKit
 
-/// Right panel: Files / Find / Agents / History. Placeholders until milestones 3 and 4.
+/// Right panel: Files / Find / Agents / History.
+///
+/// Every section fills the same container and scrolls inside it, so switching sections
+/// never changes the panel's width. Only the user's drag on the divider does.
 @MainActor
 final class RightPanelViewController: NSViewController {
-    private enum Section: Int, CaseIterable {
+    enum Section: Int, CaseIterable {
         case files, find, agents, history
         var title: String { ["Files", "Find", "Agents", "History"][rawValue] }
-        var placeholder: String {
-            switch self {
-            case .files: "Folder tree, live via FSEvents (milestone 3)"
-            case .find: "ripgrep search in this workspace (milestone 3)"
-            case .agents: "Claude sessions: memory, age, state, close stale (milestone 4)"
-            case .history: "Full Claude conversation from disk (milestone 4)"
-            }
+    }
+
+    private let segments = NSSegmentedControl()
+    private let content = NSView()
+    private lazy var sections: [Section: NSViewController] = [
+        .files: FilesPanelViewController(),
+        .find: FindPanelViewController(),
+        .agents: AgentsPanelViewController(),
+        .history: HistoryPanelViewController(),
+    ]
+    private(set) var current: Section = .files
+
+    override func loadView() {
+        let root = FilledView(Theme.panel)
+        segments.segmentCount = Section.allCases.count
+        for section in Section.allCases {
+            segments.setLabel(section.title, forSegment: section.rawValue)
+            segments.setWidth(0, forSegment: section.rawValue)
+        }
+        segments.segmentDistribution = .fillEqually
+        segments.trackingMode = .selectOne
+        segments.controlSize = .small
+        segments.target = self
+        segments.action = #selector(segmentChanged)
+        segments.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        segments.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let divider = FilledView(Theme.border)
+        for view in [segments, divider, content] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            segments.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 7),
+            segments.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            segments.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            divider.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: Theme.panelHeaderHeight - 1),
+            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+            content.topAnchor.constraint(equalTo: divider.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        view = root
+        show(.files)
+    }
+
+    @objc private func segmentChanged() {
+        if let section = Section(rawValue: segments.selectedSegment) { show(section) }
+    }
+
+    func show(_ section: Section) {
+        current = section
+        segments.selectedSegment = section.rawValue
+        for child in children { child.view.removeFromSuperview(); child.removeFromParent() }
+        guard let controller = sections[section] else { return }
+        addChild(controller)
+        content.addSubview(controller.view)
+        controller.view.pin(to: content)
+        (controller as? PanelFocusable)?.focusPrimaryControl()
+    }
+}
+
+/// Panels that have a main input (a search field) focus it when shown from a shortcut.
+@MainActor
+protocol PanelFocusable { func focusPrimaryControl() }
+
+/// Shared table styling for every panel so they look and scroll the same.
+@MainActor
+enum PanelStyle {
+    static func scrollView(for documentView: NSView) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.documentView = documentView
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        return scroll
+    }
+
+    static func style(_ table: NSTableView) {
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.style = .plain
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        if table.tableColumns.isEmpty {
+            let column = NSTableColumn(identifier: .init("main"))
+            column.resizingMask = .autoresizingMask
+            table.addTableColumn(column)
         }
     }
 
-    private let segments = NSSegmentedControl(labels: Section.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    private let content = Theme.label("", size: 12, color: Theme.muted)
-
-    override func loadView() {
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = Theme.panel.cgColor
-        segments.target = self
-        segments.action = #selector(sectionChanged)
-        segments.selectedSegment = 0
-        segments.segmentStyle = .automatic
-        content.lineBreakMode = .byWordWrapping
-        content.maximumNumberOfLines = 0
-
-        for v in [segments, content] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        NSLayoutConstraint.activate([
-            segments.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
-            segments.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            segments.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -10),
-            content.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 16),
-            content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-        ])
-        view = root
-        sectionChanged()
+    static func searchField(placeholder: String) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = placeholder
+        field.controlSize = .regular
+        field.font = Theme.font(12.5)
+        field.sendsSearchStringImmediately = false
+        field.sendsWholeSearchString = false
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
     }
 
-    @objc private func sectionChanged() {
-        content.stringValue = Section(rawValue: segments.selectedSegment)?.placeholder ?? ""
+    static func emptyLabel(_ text: String) -> NSTextField {
+        let label = Theme.label(text, size: 12, color: Theme.faint)
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        label.lineBreakMode = .byWordWrapping
+        return label
     }
 }

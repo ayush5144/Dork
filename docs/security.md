@@ -7,12 +7,15 @@ A terminal sees everything typed into it, including passwords and API keys. Dork
 ## Rules
 
 1. **Never log keystrokes or terminal content.** Logs contain events and errors only.
-2. **The hook socket is local and private.** It is a Unix domain socket (cannot be reached over the network) at `~/.dork/agent.sock`. The `~/.dork` folder is `0700` and the socket is `0600`, so only the user's own account can connect.
+2. **Dork's files are private.** `~/.dork` is `0700`; `terminal.conf` and `workspaces.json` inside it are `0600`. `workspaces.json` holds workspace names, folders and tab directories only, never terminal content. Agent tracking reads the process table and needs no hooks; if hooks are added later, they will use a Unix domain socket in `~/.dork` with the same permissions.
 3. **No network listeners.** Dork opens no TCP ports.
-4. **Hook events carry state, not content.** The hook command sends session ID, event name, working folder and process ID. It does not forward prompts or tool output.
+4. **Process inspection stays local and read-only.** Dork reads Claude processes' arguments and environment only to find `DORK_TAB_ID`, `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_SESSION_ID`. Nothing is stored or sent anywhere.
 5. **The History view reads transcripts in place.** It does not copy them anywhere or send them anywhere.
 6. **Pastes that could run commands ask first.** If pasted text contains line breaks or control characters, Dork shows a confirmation. Programs asking to read the clipboard are also asked about, and programs asking to *write* the clipboard with confirmation are refused for now.
 7. **Closing a process asks first.** Close and Close stale always confirm inline before ending anything.
+
+8. **Clean shell environment.** Shells never inherit variables (tokens, sockets, session IDs) from the program that launched Dork.
+9. **Ad-hoc signing.** `scripts/build-app.sh` signs Dork.app without a keychain certificate, so building never asks for the keychain.
 
 ## Telemetry
 

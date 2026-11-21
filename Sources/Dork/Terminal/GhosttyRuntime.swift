@@ -90,18 +90,27 @@ final class GhosttyRuntime {
 
     nonisolated private static func handleAction(target: ghostty_target_s, action: ghostty_action_s) -> Bool {
         guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface else { return false }
-        let viewAddress = Int(bitPattern: ghostty_surface_userdata(surface))
+        let token = SurfaceRegistry.token(fromUserdata: ghostty_surface_userdata(surface))
 
         switch action.tag {
         case GHOSTTY_ACTION_SET_TITLE:
             guard let raw = action.action.set_title.title else { return false }
             let title = String(cString: raw)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { TerminalSurfaceView.from(address: viewAddress)?.titleDidChange(title) }
-            }
+            onMain(token) { $0.titleDidChange(title) }
+            return true
+        case GHOSTTY_ACTION_PWD:
+            guard let raw = action.action.pwd.pwd else { return false }
+            let pwd = String(cString: raw)
+            onMain(token) { $0.pwdDidChange(pwd) }
+            return true
+        case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+            let note = action.action.desktop_notification
+            let title = note.title.map { String(cString: $0) } ?? ""
+            let body = note.body.map { String(cString: $0) } ?? ""
+            onMain(token) { $0.didReceiveNotification(title: title, body: body) }
             return true
         case GHOSTTY_ACTION_RING_BELL:
-            DispatchQueue.main.async { NSSound.beep() }
+            onMain(token) { $0.bellDidRing() }
             return true
         default:
             return false
@@ -109,9 +118,16 @@ final class GhosttyRuntime {
     }
 
     nonisolated private static func closeSurface(_ userdata: UnsafeMutableRawPointer?) {
-        let viewAddress = Int(bitPattern: userdata)
+        let token = SurfaceRegistry.token(fromUserdata: userdata)
+        onMain(token) { $0.processDidExit() }
+    }
+
+    /// Runs `body` on the main thread with the terminal for `token`, if it still exists.
+    nonisolated private static func onMain(_ token: Int, _ body: @escaping @MainActor (TerminalSurfaceView) -> Void) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { TerminalSurfaceView.from(address: viewAddress)?.processDidExit() }
+            MainActor.assumeIsolated {
+                if let view = SurfaceRegistry.shared.view(for: token) { body(view) }
+            }
         }
     }
 
@@ -128,7 +144,7 @@ final class GhosttyRuntime {
         _ list: Bool
     ) -> ghostty_clipboard_read_result_e {
         guard location == GHOSTTY_CLIPBOARD_STANDARD,
-              let surface = TerminalSurfaceView.surface(fromUserdata: userdata)
+              let surface = SurfaceRegistry.shared.surface(for: SurfaceRegistry.token(fromUserdata: userdata))
         else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
 
         let text = NSPasteboard.general.string(forType: .string)
@@ -152,7 +168,8 @@ final class GhosttyRuntime {
         _ state: UnsafeMutableRawPointer?,
         _ request: ghostty_clipboard_request_e
     ) {
-        guard let surface = TerminalSurfaceView.surface(fromUserdata: userdata) else { return }
+        let token = SurfaceRegistry.token(fromUserdata: userdata)
+        guard let surface = SurfaceRegistry.shared.surface(for: token) else { return }
         guard let confirm else { ghostty_surface_deny_clipboard_request(surface, state); return }
 
         // Copy everything out now; the pointers are only valid during this call.
@@ -165,13 +182,13 @@ final class GhosttyRuntime {
                 texts.append(String(decoding: bytes, as: UTF8.self))
             }
         }
-        let surfaceAddress = Int(bitPattern: surface)
         let stateAddress = Int(bitPattern: state)
         let isPaste = request == GHOSTTY_CLIPBOARD_REQUEST_PASTE
 
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard let surface = ghostty_surface_t(bitPattern: surfaceAddress) else { return }
+                // The tab may have closed while waiting; then there is nothing to answer.
+                guard let surface = SurfaceRegistry.shared.surface(for: token) else { return }
                 let state = UnsafeMutableRawPointer(bitPattern: stateAddress)
                 let alert = NSAlert()
                 alert.messageText = isPaste ? "Paste text that may run commands?" : "Allow a program to read your clipboard?"

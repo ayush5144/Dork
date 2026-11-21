@@ -7,21 +7,27 @@ Each milestone ends with something usable.
 | # | Milestone | Done when |
 |---|---|---|
 | 0 | One native window running zsh on libghostty, GPU-rendered, scrollback cap applied | Claude Code runs smoothly in it, and an Instruments baseline is recorded in [performance.md](performance.md) |
-| 1 | Tabs and splits | Several tabs and splits, hidden ones not drawing |
+| 1 | Tabs and splits | Several tabs and splits, hidden ones not drawing (tabs done, splits pending) |
 | 2 | Left sidebar of workspaces | Workspaces (folder + tabs) persist across relaunch |
 | 3 | Right panel: Files and Find | Live folder tree and ripgrep search |
-| 4 | Agent layer v1 | Hook socket, per-session state in sidebar and tabs, macOS notification on "needs you", Agents panel with memory tracking and stale closing, History view |
+| 4 | Agent layer v1 | Per-session state in sidebar and tabs, macOS notification on "needs you", Agents panel with memory tracking and stale closing, History view |
 | 5 | Our own ideas | Whatever we miss after daily use |
 
 ## Status
 
 - [x] Layout mockup ([mockups/index.html](../mockups/index.html))
-- [x] Ghostty v1.4.0 vendored as a pinned submodule
-- [x] App shell skeleton: window, three panes, ⌘B / ⌘\ toggles, Settings (⌘,) with scrollback cap and stale hours. Builds with `swift build`; ~74 MB as a debug build.
-- [x] Xcode 27.2, Metal toolchain and Zig 0.17.1 installed
-- [x] `GhosttyKit.xcframework` built from v1.4.0
-- [x] Milestone 0 terminal: one tab running the login shell on libghostty (keyboard, mouse, scroll, input methods, copy/paste, title, shell restarts on exit)
-- [ ] Milestone 0 sign-off: daily-use check with Claude Code, Instruments baseline
+- [x] Ghostty v1.4.0 vendored, libghostty built
+- [x] Milestone 0: terminal on libghostty (keyboard, mouse, scroll, input methods, clipboard with paste confirmation, title, directory)
+- [x] Milestone 1: tabs (new, close with confirmation, reorder, ⌘1–9, next/previous). Splits not yet.
+- [x] Milestone 2: workspaces in the sidebar, saved across launches
+- [x] Milestone 3: Files (live) and Find (ripgrep)
+- [x] Milestone 4: agent layer without hooks: state per tab and workspace, Agents panel with memory, stale closing and resume, History, "needs you" notifications and Dock badge
+- [x] Command palette, full menu bar and shortcuts, Dork.app in /Applications
+- [ ] Splits
+- [ ] Ports per workspace (shown in the mockup)
+- [ ] Optional Claude Code hooks for exact "needs you" on permission prompts
+- [ ] Instruments baseline on a long day of use
+
 
 ## Switching from cmux
 

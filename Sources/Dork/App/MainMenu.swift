@@ -1,41 +1,106 @@
 import AppKit
 
+/// The menu bar. Every shortcut in Dork is defined here, once.
 @MainActor
 enum MainMenu {
+    private typealias Split = MainSplitViewController
+
     static func build(appDelegate: AppDelegate) -> NSMenu {
         let bar = NSMenu()
 
         let app = submenu(in: bar, title: "Dork")
         app.addItem(withTitle: "About Dork", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        let settings = app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
-        settings.target = appDelegate
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",").target = appDelegate
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Dork", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        item(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
         app.addItem(withTitle: "Quit Dork", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = submenu(in: bar, title: "File")
+        item(file, "New Tab", #selector(Split.newTab(_:)), "t")
+        item(file, "New Claude Tab", #selector(Split.newClaudeTab(_:)), "t", [.command, .option])
+        item(file, "New Workspace…", #selector(Split.newWorkspace(_:)), "n")
+        file.addItem(.separator())
+        item(file, "Close Tab", #selector(Split.closeTab(_:)), "w")
+        item(file, "Close Workspace", #selector(Split.closeWorkspace(_:)), "w", [.command, .shift])
+        file.addItem(.separator())
+        item(file, "Rename Workspace…", #selector(Split.renameWorkspace(_:)), "")
 
         let edit = submenu(in: bar, title: "Edit")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        item(edit, "Clear Screen", #selector(Split.clearScreen(_:)), "k")
 
         let view = submenu(in: bar, title: "View")
-        view.addItem(withTitle: "Toggle Sidebar", action: #selector(MainSplitViewController.toggleWorkspaceSidebar(_:)), keyEquivalent: "b")
-        view.addItem(withTitle: "Toggle Right Panel", action: #selector(MainSplitViewController.toggleRightPanel(_:)), keyEquivalent: "\\")
+        item(view, "Command Palette…", #selector(Split.showCommandPalette(_:)), "p", [.command, .shift])
+        view.addItem(.separator())
+        item(view, "Hide Sidebar", #selector(Split.toggleWorkspaceSidebar(_:)), "b")
+        item(view, "Hide Right Panel", #selector(Split.toggleRightPanel(_:)), "\\")
+        view.addItem(.separator())
+        item(view, "Files", #selector(Split.showFiles(_:)), "e", [.command, .shift])
+        item(view, "Find", #selector(Split.showFind(_:)), "f", [.command, .shift])
+        item(view, "Agents", #selector(Split.showAgents(_:)), "a", [.command, .shift])
+        item(view, "History", #selector(Split.showHistory(_:)), "h", [.command, .shift])
+        view.addItem(.separator())
+        item(view, "Bigger", #selector(Split.increaseFontSize(_:)), "+")
+        item(view, "Smaller", #selector(Split.decreaseFontSize(_:)), "-")
+        item(view, "Actual Size", #selector(Split.resetFontSize(_:)), "0")
+        view.addItem(.separator())
+        item(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+
+        let agents = submenu(in: bar, title: "Agents")
+        item(agents, "Show Agents", #selector(Split.showAgents(_:)), "")
+        item(agents, "Close Stale Sessions…", #selector(Split.closeStaleSessions(_:)), "")
 
         let window = submenu(in: bar, title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        item(window, "Show Next Tab", #selector(Split.nextTab(_:)), "]", [.command, .shift])
+        item(window, "Show Previous Tab", #selector(Split.previousTab(_:)), "[", [.command, .shift])
+        item(window, "Move Tab Right", #selector(Split.moveTabRight(_:)), "]", [.command, .option, .shift])
+        item(window, "Move Tab Left", #selector(Split.moveTabLeft(_:)), "[", [.command, .option, .shift])
+        item(window, "Show Next Workspace", #selector(Split.nextWorkspace(_:)), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option])
+        item(window, "Show Previous Workspace", #selector(Split.previousWorkspace(_:)), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option])
+        window.addItem(.separator())
+        let tabs = NSMenu(title: "Select Tab")
+        for number in 1...9 {
+            let entry = item(tabs, number == 9 ? "Last Tab" : "Tab \(number)", #selector(Split.selectTab(_:)), "\(number)")
+            entry.tag = number
+        }
+        window.addItem(withTitle: "Select Tab", action: nil, keyEquivalent: "").submenu = tabs
+        let spaces = NSMenu(title: "Select Workspace")
+        for number in 1...9 {
+            let entry = item(spaces, "Workspace \(number)", #selector(Split.selectWorkspace(_:)), "\(number)", [.control])
+            entry.tag = number
+        }
+        window.addItem(withTitle: "Select Workspace", action: nil, keyEquivalent: "").submenu = spaces
         NSApp.windowsMenu = window
+
+        let help = submenu(in: bar, title: "Help")
+        item(help, "Keyboard Shortcuts", #selector(Split.showCommandPalette(_:)), "")
+        NSApp.helpMenu = help
 
         return bar
     }
 
+    @discardableResult
+    private static func item(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+        let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        entry.keyEquivalentModifierMask = modifiers
+        return entry
+    }
+
     private static func submenu(in bar: NSMenu, title: String) -> NSMenu {
-        let item = NSMenuItem()
+        let entry = NSMenuItem()
         let menu = NSMenu(title: title)
-        item.submenu = menu
-        bar.addItem(item)
+        entry.submenu = menu
+        bar.addItem(entry)
         return menu
     }
 }

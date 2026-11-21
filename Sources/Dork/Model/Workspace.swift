@@ -1,0 +1,309 @@
+import AppKit
+
+/// One terminal tab inside a workspace.
+@MainActor
+final class Tab {
+    let id: UUID
+    var title: String
+    /// Current directory, reported by the shell. Starts as the directory the tab opened in.
+    var cwd: String
+    let surface: TerminalSurfaceView
+    /// Set when the program in this tab asks for the user (desktop notification or bell)
+    /// while the tab is not in front. Cleared when the user looks at or types into it.
+    var needsAttention = false
+    weak var workspace: Workspace?
+
+    init(cwd: String, initialInput: String? = nil) {
+        id = UUID()
+        self.cwd = cwd
+        title = (cwd as NSString).lastPathComponent
+        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: id, initialInput: initialInput)
+    }
+
+    /// Short name for the tab bar: the shell's title, or the folder name.
+    var displayTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? (cwd as NSString).lastPathComponent : trimmed
+    }
+}
+
+/// A folder plus the tabs open in it.
+@MainActor
+final class Workspace {
+    let id: UUID
+    var name: String
+    var folder: String
+    var tabs: [Tab] = []
+    var activeTabID: UUID?
+
+    init(id: UUID = UUID(), name: String, folder: String) {
+        self.id = id
+        self.name = name
+        self.folder = folder
+    }
+
+    var activeTab: Tab? { tabs.first { $0.id == activeTabID } ?? tabs.first }
+}
+
+/// All workspaces and tabs, which one is active, and saving them between launches.
+/// Views observe `didChange` and redraw from this state.
+@MainActor
+final class WorkspaceStore {
+    static let shared = WorkspaceStore()
+    static let didChange = Notification.Name("DorkWorkspaceStoreDidChange")
+
+    private(set) var workspaces: [Workspace] = []
+    private(set) var activeWorkspaceID: UUID?
+    private var saveScheduled = false
+
+    private init() {}
+
+    var activeWorkspace: Workspace? { workspaces.first { $0.id == activeWorkspaceID } ?? workspaces.first }
+    var activeTab: Tab? { activeWorkspace?.activeTab }
+    var allTabs: [Tab] { workspaces.flatMap(\.tabs) }
+
+    func tab(id: UUID) -> Tab? { allTabs.first { $0.id == id } }
+
+    // MARK: Workspaces
+
+    @discardableResult
+    func addWorkspace(folder: String, name: String? = nil, openTab: Bool = true) -> Workspace {
+        if let existing = workspaces.first(where: { $0.folder == folder }) {
+            select(existing)
+            return existing
+        }
+        let workspace = Workspace(name: name ?? Self.defaultName(for: folder), folder: folder)
+        workspaces.append(workspace)
+        activeWorkspaceID = workspace.id
+        if openTab { addTab(to: workspace) }
+        changed()
+        return workspace
+    }
+
+    func close(_ workspace: Workspace) {
+        guard let index = workspaces.firstIndex(where: { $0.id == workspace.id }) else { return }
+        for tab in workspace.tabs { tab.surface.removeFromSuperview() }
+        workspace.tabs.removeAll()
+        workspaces.remove(at: index)
+        if activeWorkspaceID == workspace.id {
+            activeWorkspaceID = workspaces.indices.contains(index) ? workspaces[index].id : workspaces.last?.id
+        }
+        if workspaces.isEmpty { addWorkspace(folder: NSHomeDirectory()) }
+        changed()
+    }
+
+    func rename(_ workspace: Workspace, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        workspace.name = trimmed
+        changed()
+    }
+
+    func select(_ workspace: Workspace) {
+        activeWorkspaceID = workspace.id
+        workspace.activeTab?.needsAttention = false
+        changed()
+    }
+
+    func selectWorkspace(at index: Int) {
+        guard workspaces.indices.contains(index) else { return }
+        select(workspaces[index])
+    }
+
+    func cycleWorkspace(by offset: Int) {
+        guard let current = activeWorkspace, let index = workspaces.firstIndex(where: { $0.id == current.id }), !workspaces.isEmpty else { return }
+        select(workspaces[(index + offset + workspaces.count) % workspaces.count])
+    }
+
+    // MARK: Tabs
+
+    @discardableResult
+    func addTab(to workspace: Workspace? = nil, cwd: String? = nil, initialInput: String? = nil) -> Tab? {
+        guard let workspace = workspace ?? activeWorkspace else { return nil }
+        let directory = cwd ?? workspace.activeTab?.cwd ?? workspace.folder
+        let tab = Tab(cwd: directory, initialInput: initialInput)
+        tab.workspace = workspace
+        wire(tab)
+        // New tabs open to the right of the current one.
+        if let current = workspace.activeTab, let index = workspace.tabs.firstIndex(where: { $0.id == current.id }) {
+            workspace.tabs.insert(tab, at: index + 1)
+        } else {
+            workspace.tabs.append(tab)
+        }
+        workspace.activeTabID = tab.id
+        activeWorkspaceID = workspace.id
+        changed()
+        return tab
+    }
+
+    func close(_ tab: Tab) {
+        guard let workspace = tab.workspace, let index = workspace.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tab.surface.removeFromSuperview()
+        workspace.tabs.remove(at: index)
+        if workspace.activeTabID == tab.id {
+            // Like browsers: focus the tab to the right, or the new last tab.
+            workspace.activeTabID = (workspace.tabs.indices.contains(index) ? workspace.tabs[index] : workspace.tabs.last)?.id
+        }
+        changed()
+    }
+
+    func select(_ tab: Tab) {
+        guard let workspace = tab.workspace else { return }
+        workspace.activeTabID = tab.id
+        activeWorkspaceID = workspace.id
+        tab.needsAttention = false
+        changed()
+    }
+
+    func selectTab(at index: Int) {
+        guard let workspace = activeWorkspace else { return }
+        // ⌘9 always means the last tab, like browsers.
+        let target = index == 8 ? workspace.tabs.last : (workspace.tabs.indices.contains(index) ? workspace.tabs[index] : nil)
+        if let target { select(target) }
+    }
+
+    func cycleTab(by offset: Int) {
+        guard let workspace = activeWorkspace, let current = workspace.activeTab,
+              let index = workspace.tabs.firstIndex(where: { $0.id == current.id }) else { return }
+        let count = workspace.tabs.count
+        select(workspace.tabs[(index + offset + count) % count])
+    }
+
+    func moveTab(_ tab: Tab, by offset: Int) {
+        guard let workspace = tab.workspace, let index = workspace.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let target = index + offset
+        guard workspace.tabs.indices.contains(target) else { return }
+        workspace.tabs.swapAt(index, target)
+        changed()
+    }
+
+    private func wire(_ tab: Tab) {
+        let surface = tab.surface
+        surface.onTitleChange = { [weak self, weak tab] title in
+            guard let tab, tab.title != title else { return }
+            tab.title = title
+            self?.changed(save: false)
+        }
+        surface.onPwdChange = { [weak self, weak tab] pwd in
+            guard let tab, tab.cwd != pwd else { return }
+            tab.cwd = pwd
+            self?.changed()
+        }
+        surface.onNotification = { [weak self, weak tab] title, body in
+            guard let tab else { return }
+            self?.requestAttention(tab, title: title, body: body)
+        }
+        surface.onBell = { [weak self, weak tab] in
+            guard let tab else { return }
+            self?.requestAttention(tab, title: tab.displayTitle, body: "Needs your attention")
+        }
+        surface.onUserInput = { [weak self, weak tab] in
+            guard let tab, tab.needsAttention else { return }
+            tab.needsAttention = false
+            self?.changed(save: false)
+        }
+        surface.onFocus = { [weak self, weak tab] in
+            guard let tab, tab.needsAttention else { return }
+            tab.needsAttention = false
+            self?.changed(save: false)
+        }
+        surface.onProcessExit = { [weak self, weak tab] in
+            guard let tab else { return }
+            self?.close(tab)
+        }
+    }
+
+    private func requestAttention(_ tab: Tab, title: String, body: String) {
+        let inFront = NSApp.isActive && tab.id == activeTab?.id
+        guard !inFront else { return }
+        tab.needsAttention = true
+        AttentionNotifier.notify(tab: tab, title: title, body: body)
+        changed(save: false)
+    }
+
+    private func changed(save: Bool = true) {
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+        let waiting = allTabs.filter(\.needsAttention).count
+        NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
+        if save { scheduleSave() }
+    }
+
+    static func defaultName(for folder: String) -> String {
+        folder == NSHomeDirectory() ? "Home" : (folder as NSString).lastPathComponent
+    }
+
+    // MARK: Saving
+
+    private struct Saved: Codable {
+        struct SavedWorkspace: Codable {
+            var id: UUID
+            var name: String
+            var folder: String
+            var tabDirectories: [String]
+            var activeTabIndex: Int?
+        }
+        var workspaces: [SavedWorkspace]
+        var activeWorkspaceID: UUID?
+    }
+
+    private static let saveURL = TerminalConfigFile.directory.appendingPathComponent("workspaces.json")
+
+    /// Reopens saved workspaces with a fresh shell in each saved tab directory.
+    func restore() {
+        if let data = try? Data(contentsOf: Self.saveURL),
+           let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+            for item in saved.workspaces {
+                let folder = FileManager.default.fileExists(atPath: item.folder) ? item.folder : NSHomeDirectory()
+                let workspace = Workspace(id: item.id, name: item.name, folder: folder)
+                workspaces.append(workspace)
+                for directory in item.tabDirectories {
+                    let cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
+                    let tab = Tab(cwd: cwd)
+                    tab.workspace = workspace
+                    wire(tab)
+                    workspace.tabs.append(tab)
+                }
+                if let index = item.activeTabIndex, workspace.tabs.indices.contains(index) {
+                    workspace.activeTabID = workspace.tabs[index].id
+                }
+            }
+            activeWorkspaceID = saved.activeWorkspaceID
+        }
+        if workspaces.isEmpty { addWorkspace(folder: NSHomeDirectory()) }
+        changed(save: false)
+    }
+
+    private func scheduleSave() {
+        guard !saveScheduled else { return }
+        saveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.saveScheduled = false
+                self?.saveNow()
+            }
+        }
+    }
+
+    func saveNow() {
+        let saved = Saved(
+            workspaces: workspaces.map { workspace in
+                Saved.SavedWorkspace(
+                    id: workspace.id,
+                    name: workspace.name,
+                    folder: workspace.folder,
+                    tabDirectories: workspace.tabs.map(\.cwd),
+                    activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID }
+                )
+            },
+            activeWorkspaceID: activeWorkspaceID
+        )
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        do {
+            try FileManager.default.createDirectory(at: TerminalConfigFile.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try data.write(to: Self.saveURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.saveURL.path)
+        } catch {
+            NSLog("Dork: could not save workspaces: \(error.localizedDescription)")
+        }
+    }
+}

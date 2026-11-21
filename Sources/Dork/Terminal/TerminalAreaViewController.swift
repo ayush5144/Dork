@@ -1,74 +1,108 @@
 import AppKit
 
-/// Center pane: tab bar on top, terminal below.
-/// Milestone 0: one tab running the login shell. Tabs and splits come in milestone 1.
+/// Center pane: tab bar on top, the active tab's terminal below.
+/// Every open terminal stays in the view tree so it keeps its size; only the active one is shown.
 @MainActor
 final class TerminalAreaViewController: NSViewController {
-    private let tabTitle = Theme.label("zsh", size: 13, color: Theme.text)
-    private let terminalContainer = NSView()
-    private var terminal: TerminalSurfaceView?
+    private let tabBar = TabBarView()
+    private let container = NSView()
+    private let emptyState = NSStackView()
+    private var shownTabID: UUID?
 
     override func loadView() {
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = Theme.background.cgColor
+        let root = FilledView(Theme.background)
+        tabBar.onSelect = { WorkspaceStore.shared.select($0) }
+        tabBar.onClose = { [weak self] tab in self?.requestClose(tab) }
+        tabBar.onNewTab = { WorkspaceStore.shared.addTab() }
 
-        let tabBar = NSView()
-        tabBar.wantsLayer = true
-        tabBar.layer?.backgroundColor = Theme.panel.cgColor
-        let divider = NSBox()
-        divider.boxType = .custom
-        divider.fillColor = Theme.border
-        divider.borderWidth = 0
+        let message = Theme.label("No tabs in this workspace", size: 14, weight: .medium, color: Theme.muted)
+        let hint = Theme.label("Press ⌘T to open a new tab", size: 12, color: Theme.faint)
+        let button = NSButton(title: "New Tab", target: self, action: #selector(newTab))
+        button.bezelStyle = .push
+        emptyState.orientation = .vertical
+        emptyState.spacing = 8
+        for view in [message, hint, button] { emptyState.addArrangedSubview(view) }
 
-        for v in [tabBar, divider, terminalContainer] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        tabTitle.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.addSubview(tabTitle)
-
+        for view in [tabBar, container, emptyState] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            tabBar.heightAnchor.constraint(equalToConstant: 36),
-            tabTitle.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor, constant: 14),
-            tabTitle.trailingAnchor.constraint(lessThanOrEqualTo: tabBar.trailingAnchor, constant: -14),
-            tabTitle.centerYAnchor.constraint(equalTo: tabBar.centerYAnchor),
-            divider.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
-            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            terminalContainer.topAnchor.constraint(equalTo: divider.bottomAnchor),
-            terminalContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            terminalContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            terminalContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: Theme.tabBarHeight),
+            container.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            emptyState.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
         view = root
-        openShell()
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(refresh), name: WorkspaceStore.didChange, object: nil)
+        center.addObserver(self, selector: #selector(refreshTabBar), name: AgentMonitor.didUpdate, object: nil)
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if let terminal { view.window?.makeFirstResponder(terminal) }
+        refresh()
+        focusTerminal()
     }
 
-    /// Starts a shell in the user's home folder. When it exits, a fresh one replaces it.
-    private func openShell() {
-        terminal?.removeFromSuperview()
-        let surface = TerminalSurfaceView(workingDirectory: NSHomeDirectory())
-        surface.onTitleChange = { [weak self] title in self?.tabTitle.stringValue = title }
-        surface.onProcessExit = { [weak self] in
-            self?.tabTitle.stringValue = "zsh"
-            self?.openShell()
+    @objc private func refreshTabBar() {
+        let workspace = WorkspaceStore.shared.activeWorkspace
+        tabBar.update(tabs: workspace?.tabs ?? [], activeID: workspace?.activeTab?.id)
+    }
+
+    @objc private func refresh() {
+        refreshTabBar()
+        let store = WorkspaceStore.shared
+        let active = store.activeTab
+        for tab in store.allTabs {
+            let surface = tab.surface
+            if surface.superview !== container {
+                container.addSubview(surface)
+                surface.pin(to: container)
+            }
+            surface.setShown(tab.id == active?.id)
         }
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        terminalContainer.addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.topAnchor.constraint(equalTo: terminalContainer.topAnchor),
-            surface.leadingAnchor.constraint(equalTo: terminalContainer.leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: terminalContainer.trailingAnchor),
-            surface.bottomAnchor.constraint(equalTo: terminalContainer.bottomAnchor),
-        ])
-        terminal = surface
+        emptyState.isHidden = active != nil
+        if active?.id != shownTabID {
+            shownTabID = active?.id
+            focusTerminal()
+        }
+    }
+
+    func setPreferredTabWidth(_ width: CGFloat) {
+        tabBar.preferredTabWidth = max(140, width)
+    }
+
+    /// Gives keyboard focus to the visible terminal.
+    func focusTerminal() {
+        guard let surface = WorkspaceStore.shared.activeTab?.surface, surface.window != nil else { return }
         view.window?.makeFirstResponder(surface)
+    }
+
+    @objc private func newTab() { WorkspaceStore.shared.addTab() }
+
+    /// Closes a tab, asking first if something other than an idle shell is running in it.
+    func requestClose(_ tab: Tab) {
+        guard tab.surface.needsConfirmBeforeClosing, let window = view.window else {
+            WorkspaceStore.shared.close(tab)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Close “\(tab.displayTitle)”?"
+        alert.informativeText = tab.agentSession != nil
+            ? "Claude is running in this tab. Closing it ends the process; the conversation stays saved and can be resumed from History."
+            : "A process is still running in this tab. Closing it ends the process."
+        alert.addButton(withTitle: "Close Tab")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { WorkspaceStore.shared.close(tab) }
+        }
     }
 }
