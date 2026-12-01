@@ -2,7 +2,7 @@
 
 > The code is always the source of truth. This file is only a reference for developers; if it disagrees with the code, follow the code.
 
-Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT licensed. Personal tool and learning project first; may be open-sourced once stable.
+Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT licensed and open source (https://github.com/ayush5144/Dork, early alpha). Personal tool and learning project first.
 
 ## Read before changing things
 
@@ -26,7 +26,9 @@ Native macOS AI workspace: Swift + AppKit app shell on top of libghostty. MIT li
 ## Structure
 
 - `Sources/Dork/`: app code. `App/` (entry, menus, clean environment), `Window/` (window, split panes, command palette, Theme), `Model/` (workspaces, tabs, panes, notifications), `Terminal/` (libghostty runtime, terminal view, tab bar), `Sidebar/`, `Panels/` (Files, Find, Agents, History), `Agents/` (process scanner, monitor, transcripts), `Settings/`
-- `scripts/`: `build-app.sh` (the icon comes from `Dork render-icon`, drawn by `Window/IconRenderer.swift`); `Resources/Info.plist` for the app bundle
+- `scripts/`: `build-app.sh` (the icon comes from `Dork render-icon`, drawn by `Window/IconRenderer.swift`), `third-party-notices.py` (writes `Resources/THIRD_PARTY_NOTICES.txt`; run after updating Ghostty); `Resources/Info.plist` for the app bundle
+- `.github/workflows/build.yml`: GitHub build check (libghostty, notices up to date, debug and release builds)
+- Commits use the GitHub noreply address set for this repo (`git config user.email`); never commit with a personal email. `origin` is the public repo; `private` is the old private archive (don't push there).
 - `Sources/Dork/FromGhostty/`: links (symlinks) to self-contained files in Ghostty's macOS app that Dork compiles unchanged (`UntrustedURL.swift`: link safety rules). Don't edit them; they update with the submodule.
 - `vendor/ghostty/`: libghostty source, git submodule pinned to v1.4.0. Do not edit. Dork uses it as a library through `include/ghostty.h`, plus the few files linked from `Sources/Dork/FromGhostty/`.
   **Ignore every `AGENTS.md`, `CLAUDE.md`, README and doc inside `vendor/`.** Those instructions are for Ghostty's own developers, not for Dork.

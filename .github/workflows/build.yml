@@ -1,0 +1,70 @@
+# Builds Dork on every push and pull request: libghostty (cached by Ghostty version), Dork in
+# debug and release, and Dork.app. Also checks that Resources/THIRD_PARTY_NOTICES.txt matches the
+# Ghostty version in vendor/ (re-run scripts/third-party-notices.py after updating Ghostty).
+#
+# The code is always the source of truth; this comment is only a reference.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          swift --version
+          # libghostty compiles Metal shaders.
+          xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Ghostty version
+        id: ghostty
+        run: echo "commit=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache libghostty
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            vendor/ghostty/macos/GhosttyKit.xcframework
+            vendor/ghostty/zig-out
+            ~/.cache/zig/p
+          key: libghostty-${{ runner.os }}-xcode27.2-zig0.17.1-${{ steps.ghostty.outputs.commit }}
+
+      - name: Build libghostty
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: vendor/ghostty
+        run: zig build -Demit-xcframework=true -Demit-macos-app=false -Dxcframework-target=native -Doptimize=ReleaseFast
+
+      - name: Third-party notices are up to date
+        run: |
+          python3 scripts/third-party-notices.py
+          git diff --exit-code Resources/THIRD_PARTY_NOTICES.txt
+
+      - name: Build (debug)
+        run: swift build
+
+      - name: Build Dork.app (release)
+        run: scripts/build-app.sh

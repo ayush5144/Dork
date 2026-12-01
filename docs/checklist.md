@@ -39,7 +39,9 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 
 ## Later
 
-- [ ] Automated tests (search, transcripts, saved workspaces) and a GitHub build check.
+- [x] GitHub build check (`.github/workflows/build.yml`).
+- [x] Open source: public repo, README for visitors, third-party notices in the app (Help → Third-Party Notices).
+- [ ] Automated tests in CI (search, transcripts, saved workspaces); the self-tests need a logged-in Mac.
 - [ ] Instruments baseline over a day of use.
 
 ## Done

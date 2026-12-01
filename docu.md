@@ -216,3 +216,10 @@
 - SelfTest: switchers suite (old code: Agents→History, Find→Agents; now every label selects itself)
 - architecture.md (Themes), CLAUDE.md (self-tests)
 
+## 2026-12-01 — Open source: README, third-party notices, GitHub build check
+
+- scripts/third-party-notices.py → Resources/THIRD_PARTY_NOTICES.txt (22 components found in the release binary, incl. LGPL libintl); build-app.sh bundles it; Help → Third-Party Notices
+- README.md rewritten for visitors (screenshot docs/images/dork.png, features, build, early alpha)
+- .github/workflows/build.yml: libghostty (cached), notices check, debug and release builds on xcode-27
+- setup.md (notices step, build check), checklist.md, CLAUDE.md (open source, scripts, CI, commit email, remotes)
+

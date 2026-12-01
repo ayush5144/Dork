@@ -19,6 +19,8 @@ rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources/ghostty
 cp .build/release/Dork $APP/Contents/MacOS/Dork
 cp Resources/Info.plist $APP/Contents/Info.plist
+# Licenses of the software and fonts built in (Help → Third-Party Notices).
+cp Resources/THIRD_PARTY_NOTICES.txt $APP/Contents/Resources/THIRD_PARTY_NOTICES.txt
 # libghostty's shell integration and terminfo (found next to the app's Resources/ghostty).
 cp -R $GHOSTTY/zig-out/share/ghostty/shell-integration $APP/Contents/Resources/ghostty/
 cp -R $GHOSTTY/zig-out/share/terminfo $APP/Contents/Resources/terminfo

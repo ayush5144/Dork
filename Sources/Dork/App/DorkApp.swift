@@ -96,4 +96,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
+
+    /// Help → Third-Party Notices: the licenses of the software and fonts inside Dork.app
+    /// (written by scripts/third-party-notices.py, copied in by scripts/build-app.sh).
+    @objc func showThirdPartyNotices(_ sender: Any?) {
+        let bundled = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt")
+        // `swift run` has no app bundle: use the file in the repository.
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Resources/THIRD_PARTY_NOTICES.txt").standardizedFileURL
+        guard let url = bundled ?? (FileManager.default.fileExists(atPath: source.path) ? source : nil) else { return }
+        NSWorkspace.shared.open(url)
+    }
 }

@@ -45,7 +45,7 @@ scripts/build-app.sh --install  # also copies it to /Applications (quit Dork fir
 
 Debug builds (`swift run Dork`) keep their files in `~/.dork-dev`, never touching the installed app's `~/.dork`.
 
-The app bundle holds libghostty's shell integration and terminfo in `Contents/Resources`, and an icon drawn by Dork itself (`Dork render-icon`, see `Window/IconRenderer.swift`). For development, `swift run Dork` uses `vendor/ghostty/zig-out/share/ghostty` directly.
+The app bundle holds libghostty's shell integration and terminfo in `Contents/Resources`, `THIRD_PARTY_NOTICES.txt` (the licenses of Ghostty and the libraries and fonts built in; Help → Third-Party Notices), and an icon drawn by Dork itself (`Dork render-icon`, see `Window/IconRenderer.swift`). For development, `swift run Dork` uses `vendor/ghostty/zig-out/share/ghostty` directly.
 
 `Dork --run "<command>"` opens a new tab running that command (for example `open -a Dork --args --run "claude"`).
 
@@ -63,6 +63,11 @@ Roughly monthly, or when Ghostty releases:
 1. `cd vendor/ghostty && git fetch --tags && git checkout <new tag>`
 2. Check `build.zig.zon` for a new `minimum_zig_version`.
 3. Rebuild Dork and use it for a day.
-4. If it works: commit the new pointer and update the version above. If not: `git checkout <old tag>` and wait.
+4. Regenerate the licenses of what's built in: `scripts/third-party-notices.py` (reads them from the exact sources Ghostty's build downloaded; the GitHub build check fails if this was skipped). If Ghostty adds a library or font, add it to the list in the script.
+5. If it works: commit the new pointer and update the version above. If not: `git checkout <old tag>` and wait.
+
+## Build check
+
+`.github/workflows/build.yml` runs on every push and pull request on GitHub's `xcode-27` runner (Xcode 27.2, Zig 0.17.1): it builds libghostty (cached per Ghostty commit), checks the third-party notices, then builds Dork in debug and Dork.app in release. The self-tests are not run there: they open windows and need a logged-in Mac.
 
 libghostty's embedding API is not stable yet, so expect small breaking changes on updates.

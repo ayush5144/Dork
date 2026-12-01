@@ -102,6 +102,8 @@ enum MainMenu {
 
         let help = submenu(in: bar, title: "Help")
         item(help, "Keyboard Shortcuts", #selector(Split.showCommandPalette(_:)), "")
+        help.addItem(.separator())
+        help.addItem(withTitle: "Third-Party Notices", action: #selector(AppDelegate.showThirdPartyNotices(_:)), keyEquivalent: "").target = appDelegate
         NSApp.helpMenu = help
 
         return bar
