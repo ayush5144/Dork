@@ -131,6 +131,7 @@ enum ClaudeHooks {
     struct Event: Codable, Sendable {
         let event: String
         let tab: String?
+        var pane: String? = nil
         let session: String?
         let transcript: String?
         let activity: String?
@@ -145,6 +146,7 @@ enum ClaudeHooks {
         let event = Event(
             event: name,
             tab: ProcessInfo.processInfo.environment["DORK_TAB_ID"],
+            pane: ProcessInfo.processInfo.environment["DORK_PANE_ID"],
             session: json["session_id"] as? String,
             transcript: json["transcript_path"] as? String,
             activity: activity(tool: json["tool_name"] as? String, input: json["tool_input"] as? [String: Any]),

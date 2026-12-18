@@ -16,7 +16,9 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Find in terminal** (⌘F): search bar over the terminal, match count, ⌘G / ⇧⌘G next/previous, Esc to close. Uses libghostty's built-in search.
 - [x] **Rename tabs and workspaces** (double-click), and **drag to reorder** tabs and workspaces.
 - [x] **Split panes**: right (⌘D) and down (⇧⌘D), close pane (⌘W closes the pane first), move focus between panes (⌘] ⌘[ ⌥⌘← ⌥⌘→), drag the divider.
-  - [ ] Save splits between launches; per-pane Claude status when two Claude sessions share a tab.
+  - [x] Save splits between launches, with Claude restored in its own pane.
+  - [ ] Per-pane Claude status on cards when two Claude sessions share a tab.
+- [x] **Crash-safe restore**: saved within a second of any change, including Claude starting; tab drag keeps the right tab and scrolls at the edges.
 - [x] **⌘V images and files**: a copied image is saved and pasted as a path (Claude attaches it); copied files paste as paths.
 - [x] **⌘-click links and paths**: web links, files and folders (relative to the pane's folder) open in their app; program-made links follow Ghostty's safety rules.
 - [x] **Workspace cards like cmux**: status sentence, branch and folder of the active tab, tab count / memory / stale, port links. Names follow the active tab's title like cmux until renamed. Closing the last tab closes the workspace.

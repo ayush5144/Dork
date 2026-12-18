@@ -27,9 +27,6 @@ final class Tab {
     /// while the tab is not in front. Cleared when the user looks at or types into it.
     var needsAttention = false
     weak var workspace: Workspace?
-    /// Text to type once the shell shows its first prompt (for example `claude --resume <id>`).
-    /// Typed then, not at launch, so it appears once at the prompt instead of echoed before the shell starts.
-    var pendingInput: String?
     /// What Claude's hooks last reported for this tab (exact state), if hooks are on.
     var claudeHook: ClaudeHookState?
 
@@ -43,15 +40,22 @@ final class Tab {
     /// Whether closing this tab should ask first: true if any pane is running something.
     var needsConfirmBeforeClosing: Bool { panes.contains { $0.needsConfirmBeforeClosing } }
 
-    init(cwd: String, initialInput: String? = nil) {
+    convenience init(cwd: String, initialInput: String? = nil) {
+        self.init { tabID in (.pane(Pane(cwd: cwd, tabID: tabID, input: initialInput)), 0) }
+    }
+
+    /// A tab whose panes `makeTree` creates (given the tab's ID, which every pane's shell needs),
+    /// with the index of the focused pane in reading order.
+    init(makeTree: (UUID) -> (PaneTree, Int)) {
         id = UUID()
-        self.cwd = cwd
-        title = (cwd as NSString).lastPathComponent
-        pendingInput = initialInput
-        let first = Pane(cwd: cwd, tabID: id)
-        tree = .pane(first)
-        focusedPaneID = first.id
-        paneContainer.show(tree, focused: first.id)
+        let (built, focusedIndex) = makeTree(id)
+        tree = built
+        let panes = tree.panes
+        let focused = panes[min(max(focusedIndex, 0), panes.count - 1)]
+        focusedPaneID = focused.id
+        cwd = focused.cwd
+        title = focused.title
+        paneContainer.show(tree, focused: focused.id)
     }
 
     /// Redraws the panes after the layout changed.
@@ -118,7 +122,11 @@ final class WorkspaceStore {
     private(set) var activeWorkspaceID: UUID?
     private var saveScheduled = false
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(forName: AgentMonitor.didUpdate, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { WorkspaceStore.shared.agentsUpdated() }
+        }
+    }
 
     var activeWorkspace: Workspace? { workspaces.first { $0.id == activeWorkspaceID } ?? workspaces.first }
     var activeTab: Tab? { activeWorkspace?.activeTab }
@@ -340,16 +348,17 @@ final class WorkspaceStore {
             tab.tree = tab.tree.settingRatio(ratio, of: id)
         }
         for pane in tab.panes { wire(pane, in: tab) }
-        // The shell reports its directory at its first prompt: that is when pending input is typed.
-        if tab.pendingInput != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak tab] in
-                MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
-            }
-        }
     }
 
     private func wire(_ pane: Pane, in tab: Tab) {
         let surface = pane.surface
+        // The shell reports its directory at its first prompt: that is when pending input is typed.
+        // (After 3 s it is typed anyway, for shells without integration.)
+        if pane.pendingInput != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak pane] in
+                MainActor.assumeIsolated { pane.map(Self.deliverPendingInput) }
+            }
+        }
         surface.onTitleChange = { [weak self, weak tab, weak pane] title in
             guard let tab, let pane, pane.title != title else { return }
             pane.title = title
@@ -362,14 +371,15 @@ final class WorkspaceStore {
             pane.hasShownPrompt = true
             // The shell reports its directory just before drawing the prompt; wait until the line
             // editor is ready, or the terminal echoes the text once on its own.
-            if tab.pendingInput != nil, pane === tab.panes.first {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak tab] in
-                    MainActor.assumeIsolated { tab.map(Self.deliverPendingInput) }
+            if pane.pendingInput != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak pane] in
+                    MainActor.assumeIsolated { pane.map(Self.deliverPendingInput) }
                 }
             }
             guard pane.cwd != pwd else { return }
             pane.cwd = pwd
-            guard tab.focusedPaneID == pane.id else { return }
+            // Every pane's folder is saved, focused or not.
+            guard tab.focusedPaneID == pane.id else { self?.scheduleSave(); return }
             tab.cwd = pwd
             self?.changed()
         }
@@ -402,19 +412,55 @@ final class WorkspaceStore {
         }
     }
 
-    /// Types the tab's pending input as if from the keyboard; a trailing newline presses Return.
-    private static func deliverPendingInput(_ tab: Tab) {
-        guard let input = tab.pendingInput else { return }
-        tab.pendingInput = nil
+    /// Types the pane's pending input as if from the keyboard; a trailing newline presses Return.
+    private static func deliverPendingInput(_ pane: Pane) {
+        guard let input = pane.pendingInput else { return }
+        pane.pendingInput = nil
         let escaped = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\n", with: "\\r")
-        tab.panes.first?.surface.performBinding("text:" + escaped)
+        pane.surface.performBinding("text:" + escaped)
     }
 
     // MARK: Claude hooks
 
+    /// Remembers which Claude session runs in which pane, from its hooks, and saves right away when that
+    /// changes, so a crash or restart can resume it. Hooks from Claude started before panes had IDs fall
+    /// back to the focused pane.
+    private func recordSession(_ event: ClaudeHooks.Event, in tab: Tab) {
+        let pane = event.pane.flatMap(UUID.init(uuidString:)).flatMap { id in tab.panes.first { $0.id == id } } ?? tab.focusedPane
+        if event.event == "SessionEnd" {
+            guard pane.hookSession != nil else { return }
+            pane.hookSession = nil
+            scheduleSave()
+        } else if let session = event.session, pane.hookSession?.id != session {
+            pane.hookSession = (session, event.transcript)
+            pane.resumable = nil
+            scheduleSave()
+        }
+    }
+
+    /// Which Claude session the process scan found in each pane, as last saved. A change saves.
+    private var savedSessionSignature = ""
+
+    private func agentsUpdated() {
+        // A pane where the scan finds Claude running no longer needs its restored resume offer.
+        for tab in allTabs {
+            for pane in tab.panes where pane.resumable != nil {
+                if AgentMonitor.shared.sessions.contains(where: { $0.tabID == tab.id && ($0.paneID == pane.id || tab.panes.count == 1) }) {
+                    pane.resumable = nil
+                }
+            }
+        }
+        let signature = allTabs.flatMap { tab in tab.panes.map { "\($0.id):\(Self.claude(in: $0, of: tab)?.sessionID ?? "-")" } }
+            .joined(separator: ",")
+        guard signature != savedSessionSignature else { return }
+        savedSessionSignature = signature
+        scheduleSave()
+    }
+
     /// Applies one event from Claude's hooks to its tab.
     func handleHook(_ event: ClaudeHooks.Event) {
         guard let id = event.tab.flatMap(UUID.init(uuidString:)), let tab = tab(id: id) else { return }
+        recordSession(event, in: tab)
         var state = tab.claudeHook ?? ClaudeHookState()
         state.sessionID = event.session ?? state.sessionID
         state.updated = Date()
@@ -494,6 +540,18 @@ final class WorkspaceStore {
             var tabNames: [String?]?
             /// True when `name` is the user's own name (not a default like "Dork 2").
             var isCustomName: Bool?
+            /// Per tab: its panes (folders, Claude sessions, splits). Older files don't have it:
+            /// those tabs reopen as one pane from `tabDirectories` and `tabClaude`.
+            var tabLayouts: [SavedPane]?
+        }
+        /// A pane, or a split of two (`children`) side by side or stacked.
+        struct SavedPane: Codable {
+            var directory: String?
+            var claude: SavedClaude?
+            var focused: Bool?
+            var sideBySide: Bool?
+            var ratio: Double?
+            var children: [SavedPane]?
         }
         struct SavedClaude: Codable {
             var sessionID: String?
@@ -518,13 +576,9 @@ final class WorkspaceStore {
                 if item.isCustomName ?? !looksDefault { workspace.customName = item.name }
                 workspaces.append(workspace)
                 for (index, directory) in item.tabDirectories.enumerated() {
-                    var cwd = FileManager.default.fileExists(atPath: directory) ? directory : folder
-                    var input: String?
-                    if let claude = item.tabClaude?[safe: index] ?? nil, Settings.restoreSessions != .off {
-                        if FileManager.default.fileExists(atPath: claude.directory) { cwd = claude.directory }
-                        input = Self.resumeInput(claude)
-                    }
-                    let tab = Tab(cwd: cwd, initialInput: input)
+                    let layout = item.tabLayouts?[safe: index]
+                        ?? Saved.SavedPane(directory: directory, claude: item.tabClaude?[safe: index] ?? nil)
+                    let tab = Self.restoredTab(layout, folder: folder)
                     tab.customTitle = item.tabNames?[safe: index] ?? nil
                     tab.workspace = workspace
                     wire(tab)
@@ -538,6 +592,72 @@ final class WorkspaceStore {
         }
         if workspaces.isEmpty { addWorkspace() }
         changed(save: false)
+    }
+
+    /// A tab rebuilt from its saved panes: each pane's folder (or the workspace folder if it is gone),
+    /// its Claude session ready to resume, the split sizes and the focused pane.
+    private static func restoredTab(_ layout: Saved.SavedPane, folder: String) -> Tab {
+        let fm = FileManager.default
+        var focusedIndex = 0, count = 0
+        func build(_ node: Saved.SavedPane, tabID: UUID) -> PaneTree {
+            if let children = node.children, children.count == 2 {
+                return .split(id: UUID(), sideBySide: node.sideBySide ?? true,
+                              ratio: CGFloat(min(max(node.ratio ?? 0.5, 0.1), 0.9)),
+                              first: build(children[0], tabID: tabID), second: build(children[1], tabID: tabID))
+            }
+            var cwd = node.directory.flatMap { fm.fileExists(atPath: $0) ? $0 : nil } ?? folder
+            var input: String?
+            if let claude = node.claude, Settings.restoreSessions != .off {
+                if fm.fileExists(atPath: claude.directory) { cwd = claude.directory }
+                input = resumeInput(claude)
+            }
+            if node.focused == true { focusedIndex = count }
+            count += 1
+            let pane = Pane(cwd: cwd, tabID: tabID, input: input)
+            if let claude = node.claude, input != nil {
+                pane.resumable = (claude.sessionID, claude.configDirectory, claude.directory)
+            }
+            return .pane(pane)
+        }
+        // A split saved without two parts reopens as one pane rather than failing.
+        return Tab { tabID in
+            let tree = build(layout, tabID: tabID)
+            return (tree, focusedIndex)
+        }
+    }
+
+    /// The Claude session in a pane: the one the process scan found there, else (one pane only) the
+    /// tab's, else what its hooks reported.
+    private static func claude(in pane: Pane, of tab: Tab) -> Saved.SavedClaude? {
+        let sessions = AgentMonitor.shared.sessions.filter { $0.tabID == tab.id }
+        if let session = sessions.first(where: { $0.paneID == pane.id })
+            ?? (tab.panes.count == 1 ? sessions.first(where: { $0.paneID == nil }) : nil) {
+            return Saved.SavedClaude(sessionID: session.sessionID, configDirectory: session.configDirectory, directory: session.directory)
+        }
+        if let hook = pane.hookSession {
+            return Saved.SavedClaude(sessionID: hook.id, configDirectory: hook.transcript.flatMap(configDirectory(fromTranscript:)),
+                                     directory: pane.cwd)
+        }
+        if let resume = pane.resumable {
+            return Saved.SavedClaude(sessionID: resume.id, configDirectory: resume.configDirectory, directory: resume.directory)
+        }
+        return nil
+    }
+
+    /// `<config>/projects/<folder>/<id>.jsonl` → `<config>`, or nil for the default `~/.claude`.
+    private static func configDirectory(fromTranscript path: String) -> String? {
+        let config = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let isDefault = config.standardizedFileURL.path == URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude").path
+        return isDefault ? nil : config.standardizedFileURL.path
+    }
+
+    private static func savedLayout(_ tree: PaneTree, of tab: Tab) -> Saved.SavedPane {
+        switch tree {
+        case .pane(let pane):
+            return Saved.SavedPane(directory: pane.cwd, claude: claude(in: pane, of: tab), focused: pane.id == tab.focusedPaneID ? true : nil)
+        case .split(_, let sideBySide, let ratio, let first, let second):
+            return Saved.SavedPane(sideBySide: sideBySide, ratio: Double(ratio), children: [savedLayout(first, of: tab), savedLayout(second, of: tab)])
+        }
     }
 
     /// "Ready to resume" types the command and waits for Return; "Resume automatically" runs it.
@@ -566,11 +686,11 @@ final class WorkspaceStore {
                     folder: workspace.folder,
                     tabDirectories: workspace.tabs.map(\.cwd),
                     activeTabIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID },
-                    tabClaude: workspace.tabs.map { tab in
-                        tab.agentSession.map { Saved.SavedClaude(sessionID: $0.sessionID, configDirectory: $0.configDirectory, directory: $0.directory) }
-                    },
+                    // For older Dork versions reading this file: the focused pane's session.
+                    tabClaude: workspace.tabs.map { Self.claude(in: $0.focusedPane, of: $0) },
                     tabNames: workspace.tabs.map(\.customTitle),
-                    isCustomName: workspace.customName != nil
+                    isCustomName: workspace.customName != nil,
+                    tabLayouts: workspace.tabs.map { Self.savedLayout($0.tree, of: $0) }
                 )
             },
             activeWorkspaceID: activeWorkspaceID

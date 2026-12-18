@@ -10,6 +10,8 @@ struct AgentSession: Sendable, Identifiable {
     let directory: String
     /// The Dork tab it runs in, if any. Sessions in other apps have none.
     let tabID: UUID?
+    /// The pane within that tab (DORK_PANE_ID); nil for sessions started before panes had IDs.
+    let paneID: UUID?
     let sessionID: String?
     let configDirectory: String?
     let lastActivity: Date
@@ -279,6 +281,7 @@ final class AgentScanner: @unchecked Sendable {
                 memory: memory,
                 directory: ProcessScanner.currentDirectory(of: record.pid) ?? environment["PWD"] ?? NSHomeDirectory(),
                 tabID: environment["DORK_TAB_ID"].flatMap(UUID.init(uuidString:)),
+                paneID: environment["DORK_PANE_ID"].flatMap(UUID.init(uuidString:)),
                 sessionID: sessionIDs[key],
                 configDirectory: environment["CLAUDE_CONFIG_DIR"],
                 lastActivity: lastActivity,

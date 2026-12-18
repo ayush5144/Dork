@@ -6,7 +6,7 @@ import AppKit
 /// for the tab.
 @MainActor
 final class Pane {
-    let id = UUID()
+    let id: UUID
     let surface: TerminalSurfaceView
     /// The title and folder the shell in this pane last reported. The tab shows the focused pane's.
     var title: String
@@ -15,10 +15,23 @@ final class Pane {
     var hasShownPrompt = false
     let createdAt = Date()
 
-    init(cwd: String, tabID: UUID) {
+    /// Text to type once the shell shows its first prompt (for example `claude --resume <id>`).
+    /// Typed then, not at launch, so it appears once at the prompt instead of echoed before the shell starts.
+    var pendingInput: String?
+    /// The Claude session running in this pane, as its hooks reported it (session ID, transcript path).
+    /// Saved so a restart or crash can resume it even before the process scan has found it.
+    var hookSession: (id: String, transcript: String?)?
+    /// A Claude session this pane was restored with and offers to resume (sessionID, account, folder).
+    /// Kept in saves until Claude runs here, so quitting again before pressing Return doesn't lose it.
+    var resumable: (id: String?, configDirectory: String?, directory: String)?
+
+    init(cwd: String, tabID: UUID, input: String? = nil) {
+        let id = UUID()
+        self.id = id
         self.cwd = cwd
         title = (cwd as NSString).lastPathComponent
-        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: tabID)
+        pendingInput = input
+        surface = TerminalSurfaceView(workingDirectory: cwd, tabID: tabID, paneID: id)
     }
 
     /// A shell that hasn't shown its first prompt yet is still starting up: it closes without asking.

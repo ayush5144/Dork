@@ -16,6 +16,10 @@ import GhosttyKit
 ///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
 /// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
 ///   sort) selects that segment, with the right panel opened from its title-bar button.
+/// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
+///   holding it at the edge scrolls the row.
+/// - restore-setup, then restore-check (after Dork is killed): workspaces, tabs, names, splits, pane
+///   folders and a Claude session reported by hooks come back after a crash. Run by scripts, see CLAUDE.md.
 /// - git: the uncommitted-changes check: clean, changed, and a git that hangs (must be cut off).
 /// - history: which conversations a clear picks (time range, folder, running sessions kept). Touches no files.
 @MainActor
@@ -32,6 +36,9 @@ enum SelfTest {
         if arguments[index + 1] == "git" { git(output: arguments[index + 2]); return }
         if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "restore-check" { restoreCheck(output: arguments[index + 2]); return }
         if arguments[index + 1] == "switchers" { switchers(output: arguments[index + 2]); return }
         if arguments[index + 1] == "history" { history(output: arguments[index + 2]); return }
         guard arguments[index + 1] == "close" else { return }
@@ -525,6 +532,156 @@ enum SelfTest {
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0)
         }
+    }
+
+    private static func tabDrag(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func finish() {
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        func bar() -> TabBarView? {
+            (NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController)?.terminalArea.tabBar
+        }
+        at(1.5) {
+            guard let workspace = store.activeWorkspace else { return }
+            for (index, tab) in workspace.tabs.enumerated() { tab.customTitle = "T\(index + 1)" }
+            for number in 2...10 { store.addTab(to: workspace)?.customTitle = "T\(number)" }
+            store.select(workspace.tabs[0])
+            // Each tab keeps its name; drag uses names to check order.
+            for (index, tab) in workspace.tabs.enumerated() { tab.customTitle = "T\(index + 1)" }
+        }
+        at(3.0) {
+            guard let workspace = store.activeWorkspace, let bar = bar() else { return }
+            let names = { workspace.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ") }
+            let first = workspace.tabs[0]
+            let width = bar.testTabWidth
+            check("setup: row overflows", bar.testVisibleWidth < width * CGFloat(workspace.tabs.count),
+                  "\(workspace.tabs.count) tabs × \(Int(width)) pt in \(Int(bar.testVisibleWidth)) pt")
+            // Drag T1 rightwards one slot at a time, to slot 3 (0-based), like a real drag.
+            for slot in 1...3 { bar.testDrag(first, toBarX: width * (CGFloat(slot) + 0.5) - bar.testScrollOffset) }
+            bar.testEndDrag()
+            check("drag across 3 slots moves the same tab", workspace.tabs.firstIndex { $0 === first } == 3, names())
+            // Hold it at the right edge: the row scrolls and the tab reaches the end.
+            bar.testDrag(first, toBarX: bar.testVisibleWidth - 5)
+        }
+        // Wait (up to 8 s, polling) until the tab has reached the last slot: on a busy Mac the first
+        // scroll steps can come late.
+        func waitForEnd(_ tries: Int) {
+            at(0.25) {
+                guard let workspace = store.activeWorkspace, let bar = bar() else { return }
+                let index = workspace.tabs.firstIndex { $0.customTitle == "T1" } ?? -1
+                if index != workspace.tabs.count - 1, tries > 0 { waitForEnd(tries - 1); return }
+                let names = workspace.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ")
+                check("holding at the edge scrolls the row", bar.testScrollOffset > 1, "scrolled \(Int(bar.testScrollOffset)) pt")
+                check("…and the tab reaches the last slot", index == workspace.tabs.count - 1, names)
+                bar.testEndDrag()
+                let offset = bar.testScrollOffset
+                at(0.5) {
+                    check("scrolling stops when the drag ends", abs(bar.testScrollOffset - offset) < 1, "offset \(Int(offset)) → \(Int(bar.testScrollOffset))")
+                    finish()
+                }
+            }
+        }
+        at(3.2) { waitForEnd(32) }
+    }
+
+    /// Phase 1 of the crash test: builds two workspaces with tabs, names, a split and a Claude
+    /// session (reported through a hook event), waits for the automatic save, then writes `output`.
+    /// The test script then kills Dork with SIGKILL: nothing is saved on the way out.
+    private static func restoreSetup(output: String) {
+        let store = WorkspaceStore.shared
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        at(1.5) {
+            guard let first = store.activeWorkspace, let a1 = first.tabs.first else { return }
+            store.rename(first, to: "Alpha")
+            store.rename(a1, to: "alpha one")
+            guard let a2 = store.addTab(to: first, cwd: "/tmp") else { return }
+            store.rename(a2, to: "alpha two")
+            let second = store.addWorkspace(folder: "/usr", name: "Beta")
+            guard let b1 = second.tabs.first else { return }
+            store.rename(b1, to: "beta split")
+            let right = store.split(b1, sideBySide: true)
+            // Once its shell is up: focus the other pane, then cd, so an unfocused pane's folder must be saved too.
+            @MainActor func whenReady(_ tries: Int) {
+                at(0.25) {
+                    guard right.hasShownPrompt || tries == 0 else { whenReady(tries - 1); return }
+                    store.focusPane(in: b1, toward: .minX)
+                    right.surface.performBinding("text:cd /tmp\\r")
+                    waitForSave(80)
+                }
+            }
+            store.addTab(to: second, cwd: "/var")
+            // Claude "starts" in the right pane: its hooks report a session there.
+            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: b1.id.uuidString, pane: right.id.uuidString,
+                                               session: "selftest-session", transcript: nil, activity: nil, message: nil))
+            store.select(a2)
+            whenReady(120)
+        }
+        // Ready once the cd has been seen and saved (a save runs within a second of a change).
+        @MainActor func waitForSave(_ tries: Int) {
+            at(0.25) {
+                let panes = store.allTabs.flatMap(\.panes)
+                let cdSeen = panes.contains { $0.cwd == "/tmp" || $0.cwd == "/private/tmp" } && panes.count == 5
+                guard cdSeen || tries == 0 else { waitForSave(tries - 1); return }
+                at(1.5) {
+                    let state = store.allTabs.flatMap { tab in tab.panes.map { "\(tab.displayTitle): \($0.cwd) prompt=\($0.hasShownPrompt)" } }
+                    try? (["ready"] + state).joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
+    /// Phase 2: Dork was killed and relaunched; checks what came back (before any shell has typed).
+    private static func restoreCheck(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        let names = store.workspaces.map(\.displayName)
+        check("workspaces", names == ["Alpha", "Beta"], names.joined(separator: ", "))
+        let alpha = store.workspaces.first, beta = store.workspaces.dropFirst().first
+        check("Alpha's tabs and names", alpha?.tabs.map(\.displayTitle) == ["alpha one", "alpha two"],
+              alpha?.tabs.map(\.displayTitle).joined(separator: ", ") ?? "none")
+        check("tab folders", alpha?.tabs.last?.cwd == "/tmp" || alpha?.tabs.last?.cwd == "/private/tmp", alpha?.tabs.last?.cwd ?? "none")
+        check("active workspace and tab", store.activeWorkspace === alpha && alpha?.activeTab === alpha?.tabs.last,
+              "\(store.activeWorkspace?.displayName ?? "none"), tab \(store.activeTab?.displayTitle ?? "none")")
+        let split = beta?.tabs.first
+        let panes = split?.panes ?? []
+        var sideBySide = false
+        if case .split(_, let side, _, _, _)? = split?.tree { sideBySide = side }
+        check("Beta's split came back", beta?.tabs.count == 2 && panes.count == 2 && sideBySide,
+              "tabs \(beta?.tabs.count ?? 0), panes in first tab \(panes.count), side by side \(sideBySide)")
+        check("each pane's own folder", panes.first?.cwd == "/usr" && (panes.last?.cwd == "/tmp" || panes.last?.cwd == "/private/tmp"),
+              panes.map(\.cwd).joined(separator: " | "))
+        let resume = panes.last?.pendingInput ?? ""
+        check("focused pane", split?.focusedPaneID == panes.first?.id, "left pane focused: \(split?.focusedPaneID == panes.first?.id)")
+        check("Claude resumes in its own pane", resume.contains("claude --resume selftest-session") && panes.first?.pendingInput == nil,
+              "right pane: \(resume.isEmpty ? "nothing" : resume); left pane: \(panes.first?.pendingInput ?? "nothing")")
+        // Quitting again before pressing Return keeps the session to resume.
+        store.saveNow()
+        let again = (try? String(contentsOf: TerminalConfigFile.directory.appendingPathComponent("workspaces.json"), encoding: .utf8)) ?? ""
+        check("a second restart still offers the resume", again.contains("selftest-session"), again.contains("selftest-session") ? "kept" : "lost")
+        // Don't let the shells type the resume command in this test copy.
+        for pane in store.allTabs.flatMap(\.panes) { pane.pendingInput = nil }
+        lines.append(failed ? "FAIL" : "PASS")
+        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+        exit(failed ? 1 : 0)
     }
 
     private static func switchers(output: String) {

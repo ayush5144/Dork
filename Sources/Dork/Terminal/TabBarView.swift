@@ -66,12 +66,8 @@ final class TabBarView: NSView {
             item.onClose = { [weak self, weak item] in if let tab = item?.tab { self?.onClose?(tab) } }
             item.onRename = { [weak self, weak item] in if let tab = item?.tab { self?.onRename?(tab) } }
             item.onCloseOthers = { [weak self, weak item] in if let tab = item?.tab { self?.onCloseOthers?(tab) } }
-            item.onDrag = { [weak self, weak item] windowPoint in
-                guard let self, let tab = item?.tab, self.tabWidth > 0 else { return }
-                // Drag to reorder: the tab moves to whichever slot the pointer is over.
-                let x = self.strip.convert(windowPoint, from: nil).x
-                self.onMove?(tab, Int(x / self.tabWidth))
-            }
+            item.onDrag = { [weak self] tab, windowPoint in self?.drag(tab, to: windowPoint) }
+            item.onDragEnd = { [weak self] in self?.endDrag() }
             strip.addSubview(item)
             items.append(item)
         }
@@ -120,6 +116,76 @@ final class TabBarView: NSView {
     }
 
     @objc private func newTabClicked() { onNewTab?() }
+
+    // MARK: Dragging tabs
+
+    private var dragged: Tab?
+    private var dragPoint: NSPoint = .zero
+    private var edgeTimer: Timer?
+    /// Within this distance of a visible edge (or past it), the row scrolls while you drag.
+    private static let edgeZone: CGFloat = 40
+
+    /// Drag to reorder: the tab moves to whichever slot the pointer is over. Held near (or past) an
+    /// edge, the row keeps scrolling so a tab can be dragged to a slot that was out of view.
+    private func drag(_ tab: Tab, to windowPoint: NSPoint) {
+        dragged = tab
+        dragPoint = windowPoint
+        moveDragged()
+        let x = scroll.convert(windowPoint, from: nil).x
+        let nearEdge = x < Self.edgeZone || x > scroll.bounds.width - Self.edgeZone
+        if nearEdge, edgeTimer == nil {
+            // Common modes: keeps firing while AppKit tracks the mouse or animates.
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                MainActor.assumeIsolated { self.scrollWhileDragging() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            edgeTimer = timer
+        } else if !nearEdge {
+            stopEdgeScroll()
+        }
+    }
+
+    private func moveDragged() {
+        guard let dragged, tabWidth > 0 else { return }
+        let x = strip.convert(dragPoint, from: nil).x
+        onMove?(dragged, max(0, min(Int(x / tabWidth), items.count - 1)))
+    }
+
+    /// One step of edge scrolling, faster the further past the edge the pointer is.
+    private func scrollWhileDragging() {
+        let x = scroll.convert(dragPoint, from: nil).x
+        let width = scroll.bounds.width
+        let overflow = max(0, strip.frame.width - width)
+        let step: CGFloat
+        if x < Self.edgeZone { step = -max(4, min(24, (Self.edgeZone - x) / 2)) }
+        else if x > width - Self.edgeZone { step = max(4, min(24, (x - (width - Self.edgeZone)) / 2)) }
+        else { stopEdgeScroll(); return }
+        let origin = scroll.contentView.bounds.minX
+        let target = min(max(origin + step, 0), overflow)
+        guard target != origin else { return }
+        scroll.contentView.scroll(to: NSPoint(x: target, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        moveDragged()
+    }
+
+    private func stopEdgeScroll() {
+        edgeTimer?.invalidate()
+        edgeTimer = nil
+    }
+
+    private func endDrag() {
+        stopEdgeScroll()
+        dragged = nil
+    }
+
+    #if DEBUG
+    /// For self-tests: drag a tab with the pointer at `x` in the bar's own coordinates.
+    func testDrag(_ tab: Tab, toBarX x: CGFloat) { drag(tab, to: convert(NSPoint(x: x, y: bounds.midY), to: nil)) }
+    func testEndDrag() { endDrag() }
+    var testScrollOffset: CGFloat { scroll.contentView.bounds.minX }
+    var testVisibleWidth: CGFloat { scroll.frame.width }
+    var testTabWidth: CGFloat { tabWidth }
+    #endif
 }
 
 /// Scrolls sideways only; turns a mouse wheel's vertical motion into horizontal scrolling.
@@ -156,7 +222,11 @@ final class TabItemView: NSView {
     var onRename: (() -> Void)?
     var onCloseOthers: (() -> Void)?
     /// Called with the pointer's window location while the tab is dragged.
-    var onDrag: ((NSPoint) -> Void)?
+    /// Dragging: the tab picked up when the drag started (item views are reused, so after a
+    /// reorder this view may show another tab) and the pointer in window coordinates.
+    var onDrag: ((Tab, NSPoint) -> Void)?
+    var onDragEnd: (() -> Void)?
+    private var draggedTab: Tab?
     private var dragStart: NSPoint?
     private var isDragging = false
 
@@ -248,6 +318,7 @@ final class TabItemView: NSView {
         }
         onSelect?()
         dragStart = event.locationInWindow
+        draggedTab = tab
         isDragging = false
     }
 
@@ -256,11 +327,13 @@ final class TabItemView: NSView {
         // A few points of movement before it counts as a drag, so clicks stay clicks.
         if !isDragging, abs(event.locationInWindow.x - dragStart.x) < 5 { return }
         isDragging = true
-        onDrag?(event.locationInWindow)
+        if let draggedTab { onDrag?(draggedTab, event.locationInWindow) }
     }
 
     override func mouseUp(with event: NSEvent) {
+        if isDragging { onDragEnd?() }
         dragStart = nil
+        draggedTab = nil
         isDragging = false
     }
 

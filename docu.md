@@ -223,3 +223,11 @@
 - .github/workflows/build.yml: libghostty (cached), notices check, debug and release builds on xcode-27
 - setup.md (notices step, build check), checklist.md, CLAUDE.md (open source, scripts, CI, commit email, remotes)
 
+## 2026-12-18 — Tab dragging fixed; splits and Claude sessions survive restarts and crashes
+
+- TabBarView: dragged tab fixed at drag start (item views are reused, so a long drag moved the wrong tabs); edge auto-scroll while dragging
+- Panes: own ID (DORK_PANE_ID in the shell, read by the scanner and hooks), pending input and hook session per pane
+- WorkspaceStore: saves pane layouts (folders, splits, focus, Claude per pane); saves when a Claude session starts/ends or any pane changes folder; keeps a restored resume until Claude runs
+- SelfTest: tabdrag, restore-setup/restore-check (hard kill)
+- architecture.md (center, split panes, restoring, crashes), checklist.md, CLAUDE.md (self-tests)
+

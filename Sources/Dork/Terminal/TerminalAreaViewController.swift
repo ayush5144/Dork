@@ -4,7 +4,7 @@ import AppKit
 /// Every open terminal stays in the view tree so it keeps its size; only the active one is shown.
 @MainActor
 final class TerminalAreaViewController: NSViewController {
-    private let tabBar = TabBarView()
+    private(set) var tabBar = TabBarView()
     /// The active workspace's name and folder, centered in the title-bar strip above the tabs.
     private let workspaceTitle = Theme.label("", size: 12.5)
     private let container = NSView()

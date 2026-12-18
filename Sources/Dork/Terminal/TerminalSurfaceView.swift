@@ -35,13 +35,14 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
 
     /// - Parameters:
     ///   - tabID: exported to the shell as `DORK_TAB_ID`, so Dork can tell which tab a process belongs to.
+    ///   - paneID: exported as `DORK_PANE_ID`: which pane of the tab (to restore Claude in the right pane).
     ///   - initialInput: typed into the shell once it starts (for example `claude --resume <id>`).
-    init(workingDirectory: String, tabID: UUID, initialInput: String? = nil) {
+    init(workingDirectory: String, tabID: UUID, paneID: UUID? = nil, initialInput: String? = nil) {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         token = SurfaceRegistry.shared.register(self)
         // Files dropped on the terminal (from Finder or Dork's Files panel) are typed as quoted paths.
         registerForDraggedTypes([.fileURL, .string, .png, .tiff])
-        createSurface(workingDirectory: workingDirectory, tabID: tabID, initialInput: initialInput)
+        createSurface(workingDirectory: workingDirectory, tabID: tabID, paneID: paneID, initialInput: initialInput)
     }
 
     @available(*, unavailable)
@@ -52,7 +53,7 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         if let surface { ghostty_surface_free(surface) }
     }
 
-    private func createSurface(workingDirectory: String, tabID: UUID, initialInput: String?) {
+    private func createSurface(workingDirectory: String, tabID: UUID, paneID: UUID?, initialInput: String?) {
         guard let app = GhosttyRuntime.shared.app else { return }
         var config = ghostty_surface_config_new()
         config.platform_tag = GHOSTTY_PLATFORM_MACOS
@@ -65,7 +66,8 @@ final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
         let cwd = strdup(workingDirectory)
         let input = initialInput.map { strdup($0) }
         // DORK_TAB_ID tells Dork which tab a process belongs to; the rest load Dork's zsh setup (ClaudeHooks).
-        let variables = [("DORK_TAB_ID", tabID.uuidString)] + ClaudeHooks.shellEnvironment
+        let variables = [("DORK_TAB_ID", tabID.uuidString)] + (paneID.map { [("DORK_PANE_ID", $0.uuidString)] } ?? [])
+            + ClaudeHooks.shellEnvironment
         let cStrings = variables.map { (strdup($0.0), strdup($0.1)) }
         defer {
             free(cwd)
