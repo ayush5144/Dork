@@ -36,7 +36,11 @@ enum SystemMemory {
     /// Cheap: a few kernel calls.
     static func snapshot() -> Snapshot {
         var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+        // Ask only for the fields Dork reads (they're in the structure's original part). Asking for the
+        // whole structure of a newer SDK than the running macOS makes the kernel warn about corruption.
+        let needed = (MemoryLayout<vm_statistics64>.offset(of: \vm_statistics64.total_uncompressed_pages_in_compressor) ?? 0)
+            + MemoryLayout<UInt64>.size
+        var count = mach_msg_type_number_t(needed / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) }
         }

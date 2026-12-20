@@ -172,10 +172,6 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             guard let workspace else { return }
             (self?.parent as? MainSplitViewController)?.requestClose(workspace)
         }
-        view.onMore = { [weak self, weak workspace] button in
-            guard let self, let workspace else { return }
-            self.popUp(self.workspaceMenuItems(for: workspace), under: button)
-        }
         view.configure(workspace, index: row, active: isActive(workspace))
         return view
     }
@@ -363,9 +359,6 @@ final class WorkspaceRowView: NSTableCellView {
     }
     private var tracking: NSTrackingArea?
     var onClose: (() -> Void)?
-    /// The card's ⋯: its options menu, under the button.
-    var onMore: ((NSButton) -> Void)?
-    private let moreButton = Theme.iconButton("ellipsis", tooltip: "Workspace options: pause, rename…", action: #selector(moreClicked), target: nil)
 
     init() {
         super.init(frame: .zero)
@@ -374,8 +367,6 @@ final class WorkspaceRowView: NSTableCellView {
         layer?.cornerRadius = Theme.cornerRadius
         closeButton.target = self
         closeButton.isHidden = true
-        moreButton.target = self
-        moreButton.isHidden = true
         portLinks.orientation = .horizontal
         portLinks.spacing = 8
         let lines = NSStackView(views: [status, location, meta, portLinks])
@@ -383,7 +374,7 @@ final class WorkspaceRowView: NSTableCellView {
         lines.alignment = .leading
         lines.spacing = 2
         lines.detachesHiddenViews = true
-        for view in [dot, name, shortcut, moreButton, closeButton, lines] as [NSView] {
+        for view in [dot, name, shortcut, closeButton, lines] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -395,7 +386,7 @@ final class WorkspaceRowView: NSTableCellView {
             name.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
             name.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             name.trailingAnchor.constraint(lessThanOrEqualTo: shortcut.leadingAnchor, constant: -6),
-            name.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -4),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -4),
             shortcut.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             shortcut.centerYAnchor.constraint(equalTo: name.centerYAnchor),
             // The × takes the shortcut's place on the open workspace and while hovered.
@@ -403,10 +394,6 @@ final class WorkspaceRowView: NSTableCellView {
             closeButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
-            moreButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
-            moreButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 18),
-            moreButton.heightAnchor.constraint(equalToConstant: 18),
             lines.leadingAnchor.constraint(equalTo: name.leadingAnchor),
             lines.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             lines.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 3),
@@ -498,7 +485,6 @@ final class WorkspaceRowView: NSTableCellView {
     private func updateHover() {
         let showsClose = hovered || active
         closeButton.isHidden = !showsClose
-        moreButton.isHidden = !showsClose
         shortcut.alphaValue = showsClose ? 0 : 1
         if !active { layer?.backgroundColor = (hovered ? Theme.panelRaised : NSColor.clear).cgColor }
     }
@@ -515,7 +501,6 @@ final class WorkspaceRowView: NSTableCellView {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     @objc private func closeClicked() { onClose?() }
-    @objc private func moreClicked() { onMore?(moreButton) }
 }
 
 /// The sidebar's way into Local: "Local · 2 dev servers · 1 database · 3 containers". Click opens it.
