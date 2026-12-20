@@ -49,7 +49,8 @@ if [[ ${1:-} == --install ]]; then
   # Ask a running Dork to quit (it asks you first if something is running) and wait for it.
   if dork_running; then
     osascript -e 'tell application id "dev.dork.Dork" to quit' >/dev/null 2>&1 || true
-    for _ in {1..40}; do dork_running || break; sleep 0.25; done
+    # Up to 2 minutes: Dork may be asking whether to quit (things are running).
+    for _ in {1..480}; do dork_running || break; sleep 0.25; done
   fi
   if dork_running; then echo "Dork is still open (a quit confirmation may be waiting). Quit it, then run again."; exit 1; fi
   rm -rf /Applications/Dork.app

@@ -16,7 +16,7 @@ import GhosttyKit
 ///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
 /// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
 ///   sort) selects that segment, with the right panel opened from its title-bar button.
-/// - workspacedrag: dragging a workspace card reorders it live; it can't be dragged out of the list.
+/// - workspacedrag: reordering workspaces (what a dropped card does) and the memory bars' chevron.
 /// - quitapps: which All apps rows can be quit (not macOS, Dork, or loose programs) and that Quit /
 ///   Force Quit end a stand-in app's processes. No real app is touched.
 /// - pause: pausing a workspace (asks first) ends its processes and keeps its tabs, splits, names and
@@ -561,9 +561,6 @@ enum SelfTest {
             if !ok { failed = true }
         }
         func names() -> String { store.workspaces.map(\.displayName).joined(separator: " ") }
-        func table(in view: NSView) -> ReorderingTableView? {
-            (view as? ReorderingTableView) ?? view.subviews.lazy.compactMap(table(in:)).first
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             MainActor.assumeIsolated {
                 store.rename(store.workspaces[0], to: "A")
@@ -572,37 +569,14 @@ enum SelfTest {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             MainActor.assumeIsolated {
-                guard let window = NSApp.windows.first(where: { $0.contentViewController is MainSplitViewController }),
-                      let table = window.contentView.flatMap(table(in:)) else { check("setup", false, "no sidebar"); return }
-                @MainActor func location(row: Int, dx: CGFloat = 0) -> NSPoint {
-                    let rect = table.rect(ofRow: row)
-                    return table.convert(NSPoint(x: rect.midX + dx, y: rect.midY), to: nil)
-                }
-                let windowNumber = window.windowNumber
-                func mouse(_ type: NSEvent.EventType, _ at: NSPoint) -> NSEvent {
-                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                }
-                // Drag "A" (row 0) down past C, swinging far to the right (out of the sidebar) on the way.
-                let target = location(row: 2)
-                let path = [location(row: 0, dx: 0), location(row: 1, dx: 400), location(row: 2, dx: 900), target]
-                for point in path { NSApp.postEvent(mouse(.leftMouseDragged, NSPoint(x: point.x, y: point.y)), atStart: false) }
-                NSApp.postEvent(mouse(.leftMouseUp, target), atStart: false)
-                table.mouseDown(with: mouse(.leftMouseDown, location(row: 0)))
-                check("drag down two rows (sideways ignored)", names() == "B C A D", names())
-                // A click without moving just selects.
-                NSApp.postEvent(mouse(.leftMouseUp, location(row: 3)), atStart: false)
-                table.mouseDown(with: mouse(.leftMouseDown, location(row: 3)))
-                check("click selects", store.activeWorkspace?.displayName == "D" && names() == "B C A D",
-                      "active \(store.activeWorkspace?.displayName ?? "none"), order \(names())")
-                // Dragging up beyond the top lands at the top.
-                let top = table.convert(NSPoint(x: table.bounds.midX, y: -200), to: nil)
-                NSApp.postEvent(mouse(.leftMouseDragged, top), atStart: false)
-                NSApp.postEvent(mouse(.leftMouseUp, top), atStart: false)
-                table.mouseDown(with: mouse(.leftMouseDown, location(row: 3)))
-                check("drag past the top lands first", names() == "D B C A", names())
+                // Dropping a dragged card calls moveWorkspace (the system drag; a gap shows the spot).
+                store.moveWorkspace(from: 0, to: 2)
+                check("a dropped card moves there", names() == "B C A D", names())
+                store.moveWorkspace(from: 3, to: 0)
+                check("…including to the top", names() == "D B C A", names())
                 // The chevron folds the memory bars away and back; open by default; remembered.
-                let sidebar = (window.contentViewController as? MainSplitViewController)?.children.compactMap { $0 as? WorkspaceSidebarViewController }.first
+                let window = NSApp.windows.first { $0.contentViewController is MainSplitViewController }
+                let sidebar = (window?.contentViewController as? MainSplitViewController)?.children.compactMap { $0 as? WorkspaceSidebarViewController }.first
                 if let sidebar {
                     Settings.memoryBarsCollapsed = false
                     let openHeight = sidebar.testBottomAreaHeight

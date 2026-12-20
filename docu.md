@@ -261,3 +261,9 @@
 - SelfTest: panes rewritten for groups, groupdrag (new), pause and crash restore updated
 - Docs: architecture (splits, restoring), checklist, CLAUDE.md
 
+## 2026-12-20 — Workspace cards use the system drag again; install waits for the quit question
+
+- Sidebar: ReorderingTableView removed; NSTableView pasteboard drag with a gap (the up-and-down-only rule is gone)
+- build-app.sh: waits up to 2 minutes for Dork to quit (the 10 s wait gave up while Dork was asking)
+- SelfTest workspacedrag: reordering via moveWorkspace and the memory chevron; architecture.md, CLAUDE.md
+
