@@ -117,6 +117,51 @@ enum ProcessScanner {
         return ports
     }
 
+    /// The ports a process listens on, and how many connections to them are open right now
+    /// (accepted connections: a browser tab, an app, another server talking to it).
+    static func serverSockets(of pid: pid_t) -> (ports: [Int], connections: Int) {
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return ([], 0) }
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / MemoryLayout<proc_fdinfo>.stride)
+        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, bytes)
+        guard filled > 0 else { return ([], 0) }
+        var listening = Set<Int>()
+        var established: [Int] = []
+        for fd in fds.prefix(Int(filled) / MemoryLayout<proc_fdinfo>.stride) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
+            let tcp = info.psi.soi_proto.pri_tcp
+            let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+            if tcp.tcpsi_state == TSI_S_LISTEN, port > 0 { listening.insert(port) }
+            if tcp.tcpsi_state == TSI_S_ESTABLISHED { established.append(port) }
+        }
+        return (listening.sorted(), established.filter(listening.contains).count)
+    }
+
+    /// The file a process writes its output to (a `nohup … > server.log` server), if stdout or stderr is
+    /// a regular file. Servers running in a terminal have none: their output is in that terminal.
+    static func outputFile(of pid: pid_t) -> String? {
+        for fd: Int32 in [1, 2] {
+            var info = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+            guard proc_pidfdinfo(pid, fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { continue }
+            let path = withUnsafeBytes(of: info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            var st = stat()
+            if path.hasPrefix("/"), stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG { return path }
+        }
+        return nil
+    }
+
+    /// The executable's path.
+    static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     /// Last time the user typed into a terminal (input) and the last time anything was printed to it (output).
     /// This is the same signal the `w` command uses for idle time.
     static func terminalActivity(_ tty: dev_t) -> (input: Date, output: Date)? {

@@ -266,6 +266,8 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         rightPanel.agentsPanel?.setMode(.apps)
     }
     @objc func showHistory(_ sender: Any?) { show(.history) }
+    /// Local: servers, databases and Docker running on this Mac (also from the sidebar).
+    @objc func showLocal(_ sender: Any?) { show(.local) }
 
     private func show(_ section: RightPanelViewController.Section) {
         if rightItem.isCollapsed { rightItem.animator().isCollapsed = false }
@@ -319,6 +321,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Show Agents", "⇧⌘A") { [weak self] in self?.showAgents(nil) },
             .init("Show Memory by App", "") { [weak self] in self?.showAllApps(nil) },
             .init("Show History", "⇧⌘H") { [weak self] in self?.showHistory(nil) },
+            .init("Show Local (servers, databases, Docker)", "⇧⌘L") { [weak self] in self?.showLocal(nil) },
             .init("Close Stale Claude Sessions…", "") { [weak self] in self?.closeStaleSessions(nil) },
             .init("Toggle Sidebar", "⌘B") { [weak self] in self?.toggleWorkspaceSidebar(nil) },
             .init("Toggle Right Panel", "⌘\\") { [weak self] in self?.toggleRightPanel(nil) },

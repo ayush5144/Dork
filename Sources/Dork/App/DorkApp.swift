@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WorkspaceStore.shared.restore()
         AgentMonitor.shared.start()
         HistoryCleaner.startAutomatic()
+        LocalMonitor.shared.start()
         openTabFromCommandLine()
         #if DEBUG
         ViewDump.run()

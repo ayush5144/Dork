@@ -10,7 +10,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     private let frost = NSVisualEffectView()
     /// Soft fade above the meter while there are more workspaces below.
     private let fade = FadeView(color: Theme.panel, direction: .up)
-    private static let meterHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
+    private static let memoryHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
+    /// The Local entry (servers, databases, Docker) sits above the memory bars, in the same frosted area.
+    private static let localHeight: CGFloat = 34
+    private static let meterHeight: CGFloat = memoryHeight + localHeight
+    private let localEntry = LocalEntryView()
     private var isUpdatingSelection = false
 
     override func loadView() {
@@ -61,7 +65,19 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         frost.addSubview(tint)
         tint.pin(to: frost)
         frost.addSubview(meter)
-        meter.pin(to: frost)
+        frost.addSubview(localEntry)
+        meter.translatesAutoresizingMaskIntoConstraints = false
+        localEntry.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            localEntry.topAnchor.constraint(equalTo: frost.topAnchor, constant: 4),
+            localEntry.leadingAnchor.constraint(equalTo: frost.leadingAnchor, constant: 8),
+            localEntry.trailingAnchor.constraint(equalTo: frost.trailingAnchor, constant: -8),
+            localEntry.heightAnchor.constraint(equalToConstant: Self.localHeight - 6),
+            meter.leadingAnchor.constraint(equalTo: frost.leadingAnchor),
+            meter.trailingAnchor.constraint(equalTo: frost.trailingAnchor),
+            meter.bottomAnchor.constraint(equalTo: frost.bottomAnchor),
+            meter.heightAnchor.constraint(equalToConstant: Self.memoryHeight),
+        ])
 
         meter.onClickSystem = { NSApp.sendAction(#selector(MainSplitViewController.showAllApps(_:)), to: nil, from: nil) }
         meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
@@ -93,7 +109,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(reload), name: WorkspaceStore.didChange, object: nil)
         center.addObserver(self, selector: #selector(reload), name: AgentMonitor.didUpdate, object: nil)
+        center.addObserver(self, selector: #selector(updateLocal), name: LocalMonitor.didUpdate, object: nil)
+        updateLocal()
     }
+
+    @objc private func updateLocal() { localEntry.update(LocalMonitor.shared.snapshot, scanned: LocalMonitor.shared.hasScanned) }
 
     override func viewWillAppear() {
         super.viewWillAppear()
@@ -457,6 +477,67 @@ final class WorkspaceRowView: NSTableCellView {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     @objc private func closeClicked() { onClose?() }
+}
+
+/// The sidebar's way into Local: "Local · 2 dev servers · 1 database · 3 containers". Click opens it.
+@MainActor
+final class LocalEntryView: NSView {
+    private let icon = NSImageView()
+    private let title = Theme.label("Local", size: 12, weight: .semibold)
+    private let detail = Theme.label("", size: 11, color: Theme.muted)
+    private var hovered = false { didSet { layer?.backgroundColor = (hovered ? Theme.panelRaised : .clear).cgColor } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Theme.cornerRadius
+        icon.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
+        icon.contentTintColor = Theme.accent
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for view in [icon, title, detail] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detail.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8),
+            detail.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            detail.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        toolTip = "Servers, databases and Docker running on this Mac (⇧⌘L)"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Local")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ snapshot: LocalSnapshot, scanned: Bool) {
+        var parts: [String] = []
+        if snapshot.devCount > 0 { parts.append("\(snapshot.devCount) server\(snapshot.devCount == 1 ? "" : "s")") }
+        if snapshot.databaseCount > 0 { parts.append("\(snapshot.databaseCount) db") }
+        if snapshot.dockerCount > 0 { parts.append("\(snapshot.dockerCount) docker") }
+        detail.stringValue = scanned ? (parts.isEmpty ? "nothing running" : parts.joined(separator: " · ")) : ""
+        let forgotten = snapshot.servers.contains(where: \.looksForgotten)
+        detail.textColor = forgotten ? Theme.working : Theme.muted
+    }
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseUp(with event: NSEvent) {
+        NSApp.sendAction(#selector(MainSplitViewController.showLocal(_:)), to: nil, from: self)
+    }
 }
 
 /// Two stat bars at the bottom of the sidebar:

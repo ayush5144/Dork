@@ -21,6 +21,9 @@ import GhosttyKit
 ///   Force Quit end a stand-in app's processes. No real app is touched.
 /// - pause: pausing a workspace (asks first) ends its processes and keeps its tabs, splits, names and
 ///   Claude sessions; it survives a save; resuming reopens them; a paused workspace asks before closing.
+/// - local: Local finds a server the test starts in a Dork tab (on a port macOS reports free), with its
+///   project, branch and tab, counts a connection, and stops it, only after checking it's the test's own.
+///   Also Dev Local's classification rules.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
@@ -46,6 +49,7 @@ enum SelfTest {
         if arguments[index + 1] == "workspacedrag" { workspaceDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "quitapps" { quitApps(output: arguments[index + 2]); return }
         if arguments[index + 1] == "pause" { pauseWorkspace(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "local" { local(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
@@ -733,6 +737,104 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0)
+        }
+    }
+
+    private static func local(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func finish() {
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        let rules: [(String, String, [Int], LocalServer.Kind)] = [
+            ("Python", "/Library/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python", [8000], .server),
+            ("python3.13", "/opt/homebrew/Cellar/python@3.13/bin/python3.13", [5000], .server),
+            ("postgres", "/Applications/Postgres.app/Contents/Versions/16/bin/postgres", [5432], .database),
+            ("ControlCenter", "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter", [5000, 7000], .system),
+            ("myserver", NSHomeDirectory() + "/bin/myserver", [3001], .server),
+            ("myserver", NSHomeDirectory() + "/bin/myserver", [7777], .system),
+            ("Slack Helper", "/Applications/Slack.app/Contents/Frameworks/Slack Helper", [3000], .system),
+        ]
+        let wrong = rules.filter { LocalScanner.kind(name: $0.0, executable: $0.1, ports: $0.2) != $0.3 }.map { "\($0.0) \($0.2)" }
+        check("classification", wrong.isEmpty, wrong.isEmpty ? "\(rules.count) cases" : "wrong: \(wrong.joined(separator: ", "))")
+        // Cost of one scan without Docker (what runs every 12 s in the background), on this Mac.
+        let scanner = LocalScanner()
+        _ = scanner.scan(includeDocker: false)
+        let started = Date()
+        let measured = scanner.scan(includeDocker: false)
+        let cost = Date().timeIntervalSince(started)
+        check("background scan is cheap", cost < 0.25, String(format: "%.0f ms for %d processes' sockets (%d listening)", cost * 1000, ProcessScanner.userProcesses().count, measured.servers.count))
+
+        // A port nothing uses: bind port 0 on 127.0.0.1 and let macOS pick, then release it.
+        func freePort() -> Int {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            defer { close(fd) }
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            address.sin_port = 0
+            _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }
+            return Int(UInt16(bigEndian: address.sin_port))
+        }
+        let port = freePort()
+        let www = FileManager.default.temporaryDirectory.appendingPathComponent("dork-local-test-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: www, withIntermediateDirectories: true)
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var tab: Tab?
+        at(1.5) {
+            tab = store.addTab(cwd: repo.path, initialInput: "python3 -m http.server \(port) --bind 127.0.0.1 --directory '\(www.path)'\n")
+        }
+        /// Only a server started from the test's own tab counts (never touch anything else).
+        func ours(_ server: LocalServer) -> Bool {
+            if case .dork(let id) = server.origin { return id == tab?.id }
+            return false
+        }
+        func find(_ tries: Int, then next: @escaping @MainActor (LocalServer?) -> Void) {
+            LocalMonitor.shared.refresh()
+            at(1.0) {
+                let server = LocalMonitor.shared.snapshot.servers.first { $0.ports.contains(port) && ours($0) }
+                if server == nil, tries > 0 { find(tries - 1, then: next) } else { next(server) }
+            }
+        }
+        var socket: Int32 = -1
+        at(4.0) {
+            find(12) { server in
+                guard let server else { check("found", false, "no server from the test tab on :\(port)"); finish(); return }
+                check("found with project, branch and kind", server.kind == .server && server.project == repo.lastPathComponent && server.branch != nil,
+                      "\(server.command) · project \(server.project ?? "none") · branch \(server.branch ?? "none") · \(server.kind)")
+                check("knows the tab that started it", ours(server), "\(server.origin)")
+                check("nothing connected yet", server.connections == 0, "\(server.connections)")
+                socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+                var address = sockaddr_in()
+                address.sin_family = sa_family_t(AF_INET)
+                address.sin_port = in_port_t(UInt16(port).bigEndian)
+                address.sin_addr.s_addr = inet_addr("127.0.0.1")
+                _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+                at(0.5) {
+                    find(4) { connected in
+                        check("an open connection is counted", (connected?.connections ?? 0) >= 1, "\(connected?.connections ?? -1)")
+                        close(socket)
+                        guard let connected, ours(connected) else { finish(); return }
+                        LocalMonitor.shared.stop(connected) { gone in
+                            check("Stop ends it", gone, "gone: \(gone)")
+                            try? FileManager.default.removeItem(at: www)
+                            finish()
+                        }
+                    }
+                }
+            }
         }
     }
 

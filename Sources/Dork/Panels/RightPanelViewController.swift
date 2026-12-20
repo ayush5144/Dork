@@ -7,8 +7,8 @@ import AppKit
 @MainActor
 final class RightPanelViewController: NSViewController {
     enum Section: Int, CaseIterable {
-        case files, find, agents, history
-        var title: String { ["Files", "Find", "Agents", "History"][rawValue] }
+        case files, find, agents, history, local
+        var title: String { ["Files", "Find", "Agents", "History", "Local"][rawValue] }
     }
 
     private let segments = ThemedSegmentedControl()
@@ -18,6 +18,7 @@ final class RightPanelViewController: NSViewController {
         .find: FindPanelViewController(),
         .agents: AgentsPanelViewController(),
         .history: HistoryPanelViewController(),
+        .local: LocalPanelViewController(),
     ]
     private(set) var current: Section = .files
 

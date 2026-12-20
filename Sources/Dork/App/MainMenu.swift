@@ -61,6 +61,7 @@ enum MainMenu {
         item(view, "Find", #selector(Split.showFind(_:)), "f", [.command, .shift])
         item(view, "Agents", #selector(Split.showAgents(_:)), "a", [.command, .shift])
         item(view, "History", #selector(Split.showHistory(_:)), "h", [.command, .shift])
+        item(view, "Local", #selector(Split.showLocal(_:)), "l", [.command, .shift])
         view.addItem(.separator())
         item(view, "Bigger", #selector(Split.increaseFontSize(_:)), "+")
         item(view, "Smaller", #selector(Split.decreaseFontSize(_:)), "-")
