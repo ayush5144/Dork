@@ -83,7 +83,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
         let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
-        for view in [header, scroll, fade, frost] as [NSView] {
+        let headerMore = Theme.iconButton("ellipsis", tooltip: "Workspace options: pause all, resume all…", action: #selector(headerMoreClicked(_:)), target: self)
+        for view in [header, headerMore, scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -91,6 +92,10 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             // "WORKSPACES" heads the list; New Workspace is the + in the title bar.
             header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            headerMore.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            headerMore.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            headerMore.widthAnchor.constraint(equalToConstant: 22),
+            headerMore.heightAnchor.constraint(equalToConstant: 18),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
@@ -167,6 +172,10 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             guard let workspace else { return }
             (self?.parent as? MainSplitViewController)?.requestClose(workspace)
         }
+        view.onMore = { [weak self, weak workspace] button in
+            guard let self, let workspace else { return }
+            self.popUp(self.workspaceMenuItems(for: workspace), under: button)
+        }
         view.configure(workspace, index: row, active: isActive(workspace))
         return view
     }
@@ -187,46 +196,64 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard clickedWorkspace != nil else {
-            menu.addItem(withTitle: "New Workspace", action: #selector(MainSplitViewController.newWorkspace(_:)), keyEquivalent: "")
-            menu.addItem(withTitle: "Open Folder as Workspace…", action: #selector(MainSplitViewController.openFolderAsWorkspace(_:)), keyEquivalent: "")
-            return
-        }
-        menu.addItem(withTitle: "New Tab Here", action: #selector(newTabClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Reveal in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        if clickedWorkspace?.isPaused == true {
-            menu.addItem(withTitle: "Resume Workspace", action: #selector(pauseClicked), keyEquivalent: "").target = self
-        } else if clickedWorkspace?.tabs.isEmpty == false {
-            menu.addItem(withTitle: "Pause Workspace (free its memory)…", action: #selector(pauseClicked), keyEquivalent: "").target = self
-        }
-        menu.addItem(withTitle: "Close Workspace", action: #selector(closeClicked), keyEquivalent: "").target = self
+        let items = clickedWorkspace.map(workspaceMenuItems(for:)) ?? sidebarMenuItems()
+        for item in items { menu.addItem(item) }
     }
 
-    @objc private func newTabClicked() {
-        guard let workspace = clickedWorkspace else { return }
-        WorkspaceStore.shared.addTab(to: workspace, cwd: workspace.folder)
+    /// One workspace's options: the card's ⋯ button and right-click.
+    func workspaceMenuItems(for workspace: Workspace) -> [NSMenuItem] {
+        let split = parent as? MainSplitViewController
+        var items: [NSMenuItem] = [
+            ClosureMenuItem("New Tab Here") { WorkspaceStore.shared.addTab(to: workspace, cwd: workspace.folder) },
+            ClosureMenuItem("Rename…") { split?.rename(workspace) },
+            ClosureMenuItem("Reveal in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.folder) },
+            .separator(),
+        ]
+        if workspace.isPaused {
+            items.append(ClosureMenuItem("Resume Workspace") { WorkspaceStore.shared.resume(workspace) })
+        } else if !workspace.tabs.isEmpty {
+            let memory = workspace.memoryInUse
+            items.append(ClosureMenuItem("Pause Workspace\(memory > 0 ? " (frees \(Format.memory(memory)))" : "")…") { split?.requestPause(workspace) })
+        }
+        items.append(ClosureMenuItem("Close Workspace…") { split?.requestClose(workspace) })
+        return items
     }
+
+    /// Options for all workspaces: the ⋯ next to "WORKSPACES", and right-click on empty space.
+    func sidebarMenuItems() -> [NSMenuItem] {
+        let split = parent as? MainSplitViewController
+        let store = WorkspaceStore.shared
+        let running = store.workspaces.filter { !$0.isPaused && !$0.tabs.isEmpty }
+        let paused = store.workspaces.filter(\.isPaused)
+        let pauseAll = ClosureMenuItem("Pause All Workspaces…") { split?.requestPauseAll() }
+        pauseAll.isEnabled = !running.isEmpty
+        let resumeAll = ClosureMenuItem("Resume All Workspaces") { for workspace in paused { store.resume(workspace) } }
+        resumeAll.isEnabled = !paused.isEmpty
+        let quit = ClosureMenuItem("Pause All and Quit") { NSApp.sendAction(#selector(AppDelegate.pauseAllAndQuit(_:)), to: nil, from: nil) }
+        quit.keyEquivalent = "q"
+        quit.keyEquivalentModifierMask = [.command, .option]
+        return [
+            ClosureMenuItem("New Workspace") { split?.newWorkspace(nil) },
+            ClosureMenuItem("Open Folder as Workspace…") { split?.openFolderAsWorkspace(nil) },
+            .separator(),
+            pauseAll,
+            resumeAll,
+            .separator(),
+            quit,
+        ]
+    }
+
+    private func popUp(_ items: [NSMenuItem], under button: NSView) {
+        let menu = NSMenu()
+        for item in items { menu.addItem(item) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    @objc private func headerMoreClicked(_ sender: NSButton) { popUp(sidebarMenuItems(), under: sender) }
 
     @objc private func renameClicked() {
         guard let workspace = clickedWorkspace ?? WorkspaceStore.shared.activeWorkspace else { return }
         (parent as? MainSplitViewController)?.rename(workspace)
-    }
-
-    @objc private func revealClicked() {
-        guard let workspace = clickedWorkspace else { return }
-        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.folder)
-    }
-
-    @objc private func closeClicked() {
-        guard let workspace = clickedWorkspace else { return }
-        (parent as? MainSplitViewController)?.requestClose(workspace)
-    }
-
-    @objc private func pauseClicked() {
-        guard let workspace = clickedWorkspace else { return }
-        if workspace.isPaused { WorkspaceStore.shared.resume(workspace) } else { (parent as? MainSplitViewController)?.requestPause(workspace) }
     }
 }
 
@@ -336,6 +363,9 @@ final class WorkspaceRowView: NSTableCellView {
     }
     private var tracking: NSTrackingArea?
     var onClose: (() -> Void)?
+    /// The card's ⋯: its options menu, under the button.
+    var onMore: ((NSButton) -> Void)?
+    private let moreButton = Theme.iconButton("ellipsis", tooltip: "Workspace options: pause, rename…", action: #selector(moreClicked), target: nil)
 
     init() {
         super.init(frame: .zero)
@@ -344,6 +374,8 @@ final class WorkspaceRowView: NSTableCellView {
         layer?.cornerRadius = Theme.cornerRadius
         closeButton.target = self
         closeButton.isHidden = true
+        moreButton.target = self
+        moreButton.isHidden = true
         portLinks.orientation = .horizontal
         portLinks.spacing = 8
         let lines = NSStackView(views: [status, location, meta, portLinks])
@@ -351,7 +383,7 @@ final class WorkspaceRowView: NSTableCellView {
         lines.alignment = .leading
         lines.spacing = 2
         lines.detachesHiddenViews = true
-        for view in [dot, name, shortcut, closeButton, lines] as [NSView] {
+        for view in [dot, name, shortcut, moreButton, closeButton, lines] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -363,6 +395,7 @@ final class WorkspaceRowView: NSTableCellView {
             name.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
             name.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             name.trailingAnchor.constraint(lessThanOrEqualTo: shortcut.leadingAnchor, constant: -6),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -4),
             shortcut.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             shortcut.centerYAnchor.constraint(equalTo: name.centerYAnchor),
             // The × takes the shortcut's place on the open workspace and while hovered.
@@ -370,6 +403,10 @@ final class WorkspaceRowView: NSTableCellView {
             closeButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.heightAnchor.constraint(equalToConstant: 18),
+            moreButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+            moreButton.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: 18),
+            moreButton.heightAnchor.constraint(equalToConstant: 18),
             lines.leadingAnchor.constraint(equalTo: name.leadingAnchor),
             lines.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             lines.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 3),
@@ -461,6 +498,7 @@ final class WorkspaceRowView: NSTableCellView {
     private func updateHover() {
         let showsClose = hovered || active
         closeButton.isHidden = !showsClose
+        moreButton.isHidden = !showsClose
         shortcut.alphaValue = showsClose ? 0 : 1
         if !active { layer?.backgroundColor = (hovered ? Theme.panelRaised : NSColor.clear).cgColor }
     }
@@ -477,6 +515,7 @@ final class WorkspaceRowView: NSTableCellView {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     @objc private func closeClicked() { onClose?() }
+    @objc private func moreClicked() { onMore?(moreButton) }
 }
 
 /// The sidebar's way into Local: "Local · 2 dev servers · 1 database · 3 containers". Click opens it.

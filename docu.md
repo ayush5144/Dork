@@ -240,3 +240,9 @@
 - SelfTest: workspacedrag, stop, quitapps, pause, local
 - Docs: architecture (sidebar, right panel, Local, session processes, All apps, shortcuts), security (#4, #9), performance (#5), checklist, CLAUDE.md
 
+## 2026-12-20 — ⋯ workspace menus, Pause All Workspaces
+
+- Sidebar: ⋯ on each card (beside ×) and next to "WORKSPACES"; menus built once (workspaceMenuItems, sidebarMenuItems)
+- MainSplitViewController.requestPauseAll; palette: Pause All / Resume All Workspaces
+- SelfTest pause: menus and Pause All; architecture.md (sidebar)
+

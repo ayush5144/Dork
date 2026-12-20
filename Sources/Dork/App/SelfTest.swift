@@ -720,11 +720,19 @@ enum SelfTest {
             let resume = tabs.last?.panes.last?.pendingInput ?? ""
             check("Claude ready to continue in its pane", resume.contains("claude --resume pause-session"), resume.isEmpty ? "nothing typed" : resume)
             for pane in tabs.flatMap(\.panes) { pane.pendingInput = nil }
-            // Pause All and Quit's core: every workspace pauses, nothing is left open to ask about.
+            // The menus: the card's ⋯ and the ⋯ next to "WORKSPACES".
             let other = store.addWorkspace(name: "Second")
             store.addTab(to: other, cwd: "/tmp")
-            for workspace in store.workspaces where !workspace.isPaused && !workspace.tabs.isEmpty { store.pause(workspace) }
-            check("pause all leaves nothing running", store.allTabs.isEmpty && store.workspaces.allSatisfy(\.isPaused),
+            let sidebar = split()?.children.compactMap { $0 as? WorkspaceSidebarViewController }.first
+            let cardTitles = sidebar?.workspaceMenuItems(for: w).map(\.title).filter { !$0.isEmpty } ?? []
+            check("card ⋯ has Pause", cardTitles.contains { $0.hasPrefix("Pause Workspace") } && cardTitles.contains("Close Workspace…"), cardTitles.joined(separator: " | "))
+            let headerTitles = sidebar?.sidebarMenuItems().map(\.title).filter { !$0.isEmpty } ?? []
+            check("WORKSPACES ⋯ has Pause All", headerTitles.contains("Pause All Workspaces…") && headerTitles.contains("Resume All Workspaces"), headerTitles.joined(separator: " | "))
+            // Pause All asks, then pauses every running workspace.
+            split()?.requestPauseAll()
+            let askedAll = sheet() != nil
+            answer(.alertFirstButtonReturn)
+            check("Pause All asks, then pauses everything", askedAll && store.allTabs.isEmpty && store.workspaces.allSatisfy(\.isPaused),
                   "open tabs \(store.allTabs.count), paused \(store.workspaces.filter(\.isPaused).count) of \(store.workspaces.count)")
             store.resume(w)
             // Pause again, then close: a paused workspace asks before its saved tabs are forgotten.

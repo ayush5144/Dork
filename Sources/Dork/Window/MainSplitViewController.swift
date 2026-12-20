@@ -206,6 +206,26 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         }
     }
 
+    /// Pauses every running workspace after asking: what it frees, and that running programs stop.
+    func requestPauseAll() {
+        let store = WorkspaceStore.shared
+        let running = store.workspaces.filter { !$0.isPaused && !$0.tabs.isEmpty }
+        guard !running.isEmpty, let window = view.window else { return }
+        let memory = running.reduce(UInt64(0)) { $0 + $1.memoryInUse }
+        let tabs = running.reduce(0) { $0 + $1.tabs.count }
+        let alert = NSAlert()
+        alert.messageText = "Pause all \(running.count) workspace\(running.count == 1 ? "" : "s")?"
+        alert.informativeText = "Their \(tabs) tab\(tabs == 1 ? "" : "s") close to free memory\(memory > 0 ? " (about \(Format.memory(memory)))" : ""). "
+            + "Each workspace stays in the sidebar; resume it to reopen its tabs, splits and Claude conversations. "
+            + "Running programs (dev servers, builds) stop, and scrollback is not kept."
+        alert.addButton(withTitle: "Pause All")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            for workspace in running { store.pause(workspace) }
+        }
+    }
+
     func requestClose(_ workspace: Workspace) {
         if let paused = workspace.paused, let window = view.window {
             let alert = NSAlert()
@@ -315,6 +335,8 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Rename Tab…", "") { [weak self] in self?.renameTab(nil) },
             .init("Close Workspace", "⇧⌘W") { [weak self] in self?.closeWorkspace(nil) },
             .init(store.activeWorkspace?.isPaused == true ? "Resume Workspace" : "Pause Workspace (free its memory)", "") { [weak self] in self?.togglePauseWorkspace(nil) },
+            .init("Pause All Workspaces", "") { [weak self] in self?.requestPauseAll() },
+            .init("Resume All Workspaces", "") { for workspace in store.workspaces where workspace.isPaused { store.resume(workspace) } },
             .init("Show Files", "⇧⌘E") { [weak self] in self?.showFiles(nil) },
             .init("Search Files…", "⌘P") { [weak self] in self?.searchFiles(nil) },
             .init("Find in Workspace", "⇧⌘F") { [weak self] in self?.showFind(nil) },
