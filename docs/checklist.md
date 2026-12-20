@@ -39,6 +39,7 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 - [x] **Agents: session processes** (tree, ports, Stop) and **All apps: Quit / Force Quit**.
 - [x] **Workspace cards drag only up and down.**
 - [x] **Pause / resume workspaces**, and **Pause All and Quit** (⌥⌘Q).
+- [x] **Splits as tab groups (like cmux)**: each split has its own tab row; drag tabs between groups (row, edge = new split, middle), saved and restored.
 - [x] **Local** (Dev Local in Dork): servers, databases, Docker; whose they are; stop safely.
 - [ ] **Later:** notification history; using the Ghostty config (themes, fonts); custom keyboard shortcuts; a command-line tool to control Dork.
 - [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`Window/IconRenderer.swift`, also used for the themed Dock icon).

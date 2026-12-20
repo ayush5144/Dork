@@ -253,3 +253,11 @@
 - build-app.sh checks with ps (pgrep missed Dork, so --install didn't quit it); SystemMemory asks host_statistics64 for only the fields it reads
 - SelfTest: tabdrag rewritten (8 checks), workspacedrag (chevron); architecture.md, setup.md
 
+## 2026-12-20 — Splits are tab groups (like cmux); drag tabs between them
+
+- Model/TabGroups.swift: TabGroup, GroupTree, TabGroupView (own tab bar + terminal, drop zones and previews), WorkspaceLayoutView (outermost-first divider placement)
+- Workspace: layout of groups; tabs computed; WorkspaceStore: groups-aware add/close/select/move, split(group:), focusGroup, moveTab(toGroup:/splitting:/toWorkspace:), pause/resume and save/restore as group trees, legacy files converted
+- TerminalAreaViewController: hosts group layouts, routes drops; MainSplitViewController split/focus actions; Appearance rebuilds group views
+- SelfTest: panes rewritten for groups, groupdrag (new), pause and crash restore updated
+- Docs: architecture (splits, restoring), checklist, CLAUDE.md
+

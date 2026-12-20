@@ -1,10 +1,13 @@
 import AppKit
 
-/// Center pane: tab bar on top, the active tab's terminal below.
-/// Every open terminal stays in the view tree so it keeps its size; only the active one is shown.
+/// Center pane: the active workspace's groups (splits), each with its own tab row and terminal, like
+/// cmux. Tabs can be dragged between groups: onto a group's tab row, or onto the edge of its terminal to
+/// split it, or onto a workspace card in the sidebar.
 @MainActor
-final class TerminalAreaViewController: NSViewController {
-    private(set) var tabBar = TabBarView()
+final class TerminalAreaViewController: NSViewController, TabGroupHost {
+    /// The focused group's tab bar (tests and the tab-width setting use it).
+    var tabBar: TabBarView? { WorkspaceStore.shared.activeWorkspace?.focusedGroup?.view.tabBar }
+    private var preferredTabWidth: CGFloat = 200
     /// The active workspace's name and folder, centered in the title-bar strip above the tabs.
     private let workspaceTitle = Theme.label("", size: 12.5)
     private let container = NSView()
@@ -20,14 +23,7 @@ final class TerminalAreaViewController: NSViewController {
 
     override func loadView() {
         let root = FilledView(Theme.background)
-        tabBar.onSelect = { WorkspaceStore.shared.select($0) }
-        tabBar.onClose = { [weak self] tab in self?.requestClose(tab) }
-        tabBar.onNewTab = { WorkspaceStore.shared.addTab() }
-        tabBar.onRename = { [weak self] tab in self?.rename(tab) }
-        tabBar.onCloseOthers = { [weak self] tab in self?.closeOthers(than: tab) }
-        tabBar.onMove = { tab, index in WorkspaceStore.shared.moveTab(tab, to: index) }
-        tabBar.onDropOutside = { [weak self] tab, point in (self?.parent as? MainSplitViewController)?.dropTab(tab, at: point) }
-        tabBar.onDragHover = { [weak self] point in (self?.parent as? MainSplitViewController)?.tabDragHover(at: point) }
+        TabGroupView.host = self
 
         let message = emptyMessage
         let hint = emptyHint
@@ -44,7 +40,7 @@ final class TerminalAreaViewController: NSViewController {
         searchBar.onNext = { [weak self] in self?.findNext() }
         searchBar.onPrevious = { [weak self] in self?.findPrevious() }
         searchBar.onClose = { [weak self] in self?.closeSearch() }
-        for view in [workspaceTitle, tabBar, container, emptyState, searchBar] {
+        for view in [workspaceTitle, container, emptyState, searchBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -54,15 +50,11 @@ final class TerminalAreaViewController: NSViewController {
             workspaceTitle.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             workspaceTitle.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 80),
             workspaceTitle.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
-            tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            tabBar.heightAnchor.constraint(equalToConstant: Theme.tabBarHeight),
-            container.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            container.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            searchBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            searchBar.topAnchor.constraint(equalTo: container.topAnchor, constant: Theme.tabBarHeight + 10),
             searchBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             emptyState.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: container.centerYAnchor),
@@ -82,7 +74,7 @@ final class TerminalAreaViewController: NSViewController {
 
     @objc private func refreshTabBar() {
         let workspace = WorkspaceStore.shared.activeWorkspace
-        tabBar.update(tabs: workspace?.tabs ?? [], activeID: workspace?.activeTab?.id)
+        for group in workspace?.groups ?? [] { group.view.tabBar.update(tabs: group.tabs, activeID: group.activeTab?.id) }
         if workspace == nil {
             workspaceTitle.stringValue = ""
             view.window?.title = "Dork"
@@ -99,15 +91,23 @@ final class TerminalAreaViewController: NSViewController {
         refreshTabBar()
         let store = WorkspaceStore.shared
         let active = store.activeTab
-        for tab in store.allTabs {
-            let panes = tab.paneContainer
-            if panes.superview !== container {
-                container.addSubview(panes)
-                panes.pin(to: container)
+        // Every workspace's layout stays in the view tree (terminals keep their size); only the active
+        // one is shown. Within it, each group shows its active tab.
+        for workspace in store.workspaces {
+            let layout = workspace.layoutView
+            if layout.superview !== container {
+                container.addSubview(layout, positioned: .below, relativeTo: nil)
+                layout.pin(to: container)
             }
-            let shown = tab.id == active?.id
-            panes.isHidden = !shown
-            for pane in tab.panes { pane.surface.setShown(shown) }
+            let visible = workspace === store.activeWorkspace
+            layout.isHidden = !visible
+            layout.show(workspace.layout)
+            let groups = workspace.groups
+            for group in groups {
+                group.view.tabBar.preferredTabWidth = preferredTabWidth
+                group.view.refresh(focused: group === workspace.focusedGroup,
+                                   dimmed: visible && groups.count > 1 && group !== workspace.focusedGroup, visible: visible)
+            }
         }
         emptyState.isHidden = active != nil
         // Two empty states: a workspace with no tabs, or no workspaces at all.
@@ -136,7 +136,8 @@ final class TerminalAreaViewController: NSViewController {
     }
 
     func setPreferredTabWidth(_ width: CGFloat) {
-        tabBar.preferredTabWidth = max(140, width)
+        preferredTabWidth = max(140, width)
+        for group in WorkspaceStore.shared.allGroups { group.view.tabBar.preferredTabWidth = preferredTabWidth }
     }
 
     // MARK: Find in terminal
@@ -227,9 +228,9 @@ final class TerminalAreaViewController: NSViewController {
         }
     }
 
-    /// Closes every other tab in the workspace, asking once if any of them is busy.
+    /// Closes every other tab in the tab's group, asking once if any of them is busy.
     func closeOthers(than keep: Tab) {
-        let others = keep.workspace?.tabs.filter { $0.id != keep.id } ?? []
+        let others = keep.group?.tabs.filter { $0.id != keep.id } ?? []
         let busy = others.filter(\.needsConfirmBeforeClosing)
         let closeAll = { for tab in others { WorkspaceStore.shared.close(tab) } }
         guard !busy.isEmpty, let window = view.window else { closeAll(); return }
@@ -243,25 +244,10 @@ final class TerminalAreaViewController: NSViewController {
         }
     }
 
-    /// Closes a tab, asking first if something other than an idle shell is running in it.
-    /// ⌘W: closes the focused pane when the tab is split, else the tab.
-    func requestCloseFocused(in tab: Tab) {
-        guard tab.panes.count > 1 else { requestClose(tab); return }
-        let pane = tab.focusedPane
-        guard pane.needsConfirmBeforeClosing, let window = view.window else {
-            WorkspaceStore.shared.close(pane, in: tab)
-            return
-        }
-        let alert = NSAlert()
-        alert.messageText = "Close this pane?"
-        alert.informativeText = "A process is still running in it. Closing the pane ends the process; Claude conversations stay saved."
-        alert.addButton(withTitle: "Close Pane")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { WorkspaceStore.shared.close(pane, in: tab) }
-        }
-    }
+    /// ⌘W: closes the focused tab (asking first if something is running in it).
+    func requestCloseFocused(in tab: Tab) { requestClose(tab) }
 
+    /// Closes a tab, asking first if something other than an idle shell is running in it.
     func requestClose(_ tab: Tab) {
         guard tab.needsConfirmBeforeClosing, let window = view.window else {
             WorkspaceStore.shared.close(tab)
@@ -277,5 +263,57 @@ final class TerminalAreaViewController: NSViewController {
         alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn { WorkspaceStore.shared.close(tab) }
         }
+    }
+
+    // MARK: Groups (TabGroupHost)
+
+    func groupView(_ view: TabGroupView, close tab: Tab) { requestClose(tab) }
+    func groupView(_ view: TabGroupView, rename tab: Tab) { rename(tab) }
+    func groupView(_ view: TabGroupView, closeOthersThan tab: Tab) { closeOthers(than: tab) }
+
+    /// The group view (in the active workspace) under a window point.
+    private func groupView(atWindowPoint point: NSPoint) -> (TabGroup, TabDropZone)? {
+        for group in WorkspaceStore.shared.activeWorkspace?.groups ?? [] {
+            if let zone = group.view.dropZone(atWindowPoint: point) { return (group, zone) }
+        }
+        return nil
+    }
+
+    /// A tab dragged out of its own row: preview where it would land (another group's row, the edge or
+    /// middle of a group's terminal, or a workspace card).
+    func groupView(_ view: TabGroupView, draggingTab tab: Tab, at point: NSPoint?) {
+        let target = point.flatMap(groupView(atWindowPoint:))
+        for group in WorkspaceStore.shared.activeWorkspace?.groups ?? [] {
+            if let target, target.0 === group, !isPointless(tab, target.0, target.1) {
+                group.view.showDropPreview(target.1)
+            } else {
+                group.view.hideDropPreview()
+            }
+        }
+        (parent as? MainSplitViewController)?.tabDragHover(at: target == nil ? point : nil)
+    }
+
+    /// Dropping a tab where it already is (the middle of its own group, or splitting a group that holds
+    /// only it) does nothing, so it isn't previewed either.
+    private func isPointless(_ tab: Tab, _ group: TabGroup, _ zone: TabDropZone) -> Bool {
+        guard tab.group === group else { return false }
+        if case .center = zone { return true }
+        if case .edge = zone { return group.tabs.count == 1 }
+        return false
+    }
+
+    func groupView(_ view: TabGroupView, dropped tab: Tab, at point: NSPoint) {
+        for group in WorkspaceStore.shared.allGroups { group.view.hideDropPreview() }
+        (parent as? MainSplitViewController)?.tabDragHover(at: nil)
+        if let (group, zone) = groupView(atWindowPoint: point), !isPointless(tab, group, zone) {
+            switch zone {
+            case .row(let slot): WorkspaceStore.shared.moveTab(tab, toGroup: group, at: slot)
+            case .center: WorkspaceStore.shared.moveTab(tab, toGroup: group, at: group.tabs.count)
+            case .edge(let edge): WorkspaceStore.shared.moveTab(tab, splitting: group, edge: edge)
+            }
+            focusTerminal()
+            return
+        }
+        (parent as? MainSplitViewController)?.dropTab(tab, at: point)
     }
 }

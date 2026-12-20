@@ -70,33 +70,17 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
         terminalArea.requestCloseFocused(in: tab)
     }
 
-    // MARK: Panes
+    // MARK: Splits (groups)
 
-    @objc func splitRight(_ sender: Any?) {
-        guard let tab = WorkspaceStore.shared.activeTab else { return }
-        WorkspaceStore.shared.split(tab, sideBySide: true)
-    }
+    /// ⌘D / ⇧⌘D: split the focused group; the new group gets a new tab in the same folder.
+    @objc func splitRight(_ sender: Any?) { WorkspaceStore.shared.split(sideBySide: true) }
+    @objc func splitDown(_ sender: Any?) { WorkspaceStore.shared.split(sideBySide: false) }
 
-    @objc func splitDown(_ sender: Any?) {
-        guard let tab = WorkspaceStore.shared.activeTab else { return }
-        WorkspaceStore.shared.split(tab, sideBySide: false)
-    }
-
-    @objc func nextPane(_ sender: Any?) {
-        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, offset: 1) }
-    }
-
-    @objc func previousPane(_ sender: Any?) {
-        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, offset: -1) }
-    }
-
-    @objc func focusPaneLeft(_ sender: Any?) {
-        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, toward: .minX) }
-    }
-
-    @objc func focusPaneRight(_ sender: Any?) {
-        if let tab = WorkspaceStore.shared.activeTab { WorkspaceStore.shared.focusPane(in: tab, toward: .maxX) }
-    }
+    /// ⌘] / ⌘[ and ⌥⌘← / ⌥⌘→: move focus between groups.
+    @objc func nextPane(_ sender: Any?) { WorkspaceStore.shared.focusGroup(offset: 1) }
+    @objc func previousPane(_ sender: Any?) { WorkspaceStore.shared.focusGroup(offset: -1) }
+    @objc func focusPaneLeft(_ sender: Any?) { WorkspaceStore.shared.focusGroup(toward: .minX) }
+    @objc func focusPaneRight(_ sender: Any?) { WorkspaceStore.shared.focusGroup(toward: .maxX) }
 
     @objc func renameTab(_ sender: Any?) {
         if let tab = WorkspaceStore.shared.activeTab { terminalArea.rename(tab) }

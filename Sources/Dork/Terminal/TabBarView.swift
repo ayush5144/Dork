@@ -34,10 +34,12 @@ final class TabBarView: NSView {
     private let newTabButton = Theme.iconButton("plus", tooltip: "New Tab (⌘T)", action: #selector(newTabClicked), target: nil)
     private let divider = FilledView(Theme.border)
     /// Split Right / Split Down at the bar's right end (the same as ⌘D / ⇧⌘D).
-    private let splitRightButton = Theme.iconButton("rectangle.split.2x1", tooltip: "Split Right (⌘D)",
-                                                    action: #selector(MainSplitViewController.splitRight(_:)), target: nil)
-    private let splitDownButton = Theme.iconButton("rectangle.split.1x2", tooltip: "Split Down (⇧⌘D)",
-                                                   action: #selector(MainSplitViewController.splitDown(_:)), target: nil)
+    private lazy var splitRightButton = Theme.iconButton("rectangle.split.2x1", tooltip: "Split Right (⌘D)",
+                                                         action: #selector(splitRightClicked), target: self)
+    private lazy var splitDownButton = Theme.iconButton("rectangle.split.1x2", tooltip: "Split Down (⇧⌘D)",
+                                                        action: #selector(splitDownClicked), target: self)
+    /// The split buttons: (side by side?). The group splits itself.
+    var onSplit: ((Bool) -> Void)?
     private static let splitButtonsWidth: CGFloat = 2 * 28 + 10
     /// Edge fades that appear when tabs are scrolled out of view on that side.
     private let leftFade = FadeView(color: Theme.panel, direction: .left)
@@ -131,6 +133,8 @@ final class TabBarView: NSView {
     }
 
     @objc private func newTabClicked() { onNewTab?() }
+    @objc private func splitRightClicked() { onSplit?(true) }
+    @objc private func splitDownClicked() { onSplit?(false) }
 
     // MARK: Dragging tabs
     //
@@ -140,6 +144,8 @@ final class TabBarView: NSView {
     // a workspace card, the tab moves to that workspace; dropped anywhere else, nothing happens.
 
     private var dragged: Tab?
+    /// The tab being dragged out of this bar, if any.
+    var draggedTab: Tab? { dragged }
     private var dragPoint: NSPoint = .zero
     private var grabOffset: NSPoint = .zero
     private var ghost: NSWindow?
@@ -216,10 +222,26 @@ final class TabBarView: NSView {
     }
 
     /// The slot boundary nearest the pointer: 0 (before the first tab) … count (after the last).
-    private var insertionIndex: Int {
-        guard tabWidth > 0 else { return 0 }
-        let x = strip.convert(dragPoint, from: nil).x
+    private var insertionIndex: Int { slot(atWindowPoint: dragPoint) }
+
+    /// The slot boundary nearest a window point (a tab dragged here from another group lands there).
+    func slot(atWindowPoint point: NSPoint) -> Int {
+        guard tabWidth > 0 else { return items.count }
+        let x = strip.convert(point, from: nil).x
         return max(0, min(Int((x / tabWidth).rounded()), items.count))
+    }
+
+    /// The insertion line for a tab dragged in from another group (nil hides it).
+    func showInsertion(at slot: Int?) {
+        guard dragged == nil else { return }
+        guard let slot else { insertionLine.removeFromSuperview(); return }
+        if insertionLine.superview !== strip {
+            insertionLine.frame = NSRect(x: 0, y: 4, width: 2, height: max(0, strip.bounds.height - 8))
+            strip.addSubview(insertionLine)
+        }
+        let x = CGFloat(slot) * max(tabWidth, 1)
+        insertionLine.isHidden = false
+        insertionLine.frame.origin.x = min(max(x - 1, 0), max(0, strip.bounds.width - 2))
     }
 
     private func placeInsertionLine() {
@@ -279,6 +301,7 @@ final class TabBarView: NSView {
     func testEndDrag() { endDrag(at: dragPoint) }
     func testEndDrag(atWindowPoint point: NSPoint) { endDrag(at: point) }
     var testGhostVisible: Bool { ghost?.isVisible == true }
+    var testInsertionShown: Bool { insertionLine.superview != nil && !insertionLine.isHidden }
     var testOrder: [Tab] { items.compactMap(\.tab) }
     var testScrollOffset: CGFloat { scroll.contentView.bounds.minX }
     var testVisibleWidth: CGFloat { scroll.frame.width }

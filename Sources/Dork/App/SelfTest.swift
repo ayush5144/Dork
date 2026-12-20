@@ -26,6 +26,8 @@ import GhosttyKit
 ///   Also Dev Local's classification rules.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
+/// - groupdrag: dragging tabs between groups (splits): onto another group's tab row, onto the edge of
+///   its terminal (a new split), into its middle; an emptied group disappears; pointless drops do nothing.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
 ///   holding it at the edge scrolls the row.
 /// - restore-setup, then restore-check (after Dork is killed): workspaces, tabs, names, splits, pane
@@ -51,6 +53,7 @@ enum SelfTest {
         if arguments[index + 1] == "pause" { pauseWorkspace(output: arguments[index + 2]); return }
         if arguments[index + 1] == "local" { local(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "groupdrag" { groupDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-check" { restoreCheck(output: arguments[index + 2]); return }
@@ -703,20 +706,22 @@ enum SelfTest {
             store.rename(first, to: "server")
             first.surface.performBinding("text:sleep 4242\\r")
             guard let second = store.addTab(to: w, cwd: "/tmp") else { return }
-            store.rename(second, to: "claude split")
-            let right = store.split(second, sideBySide: false)
-            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: second.id.uuidString, pane: right.id.uuidString,
+            store.rename(second, to: "claude")
+            // A split below: a new group with its own tab, where Claude "runs".
+            guard let below = store.split(sideBySide: false) else { return }
+            store.rename(below, to: "below")
+            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: below.id.uuidString, pane: below.focusedPane.id.uuidString,
                                                session: "pause-session", transcript: nil, activity: nil, message: nil))
         }
         at(5.0) {
             guard let w = workspace else { return }
-            check("setup", sleepers() == 1 && w.tabs.count == 2, "sleep running: \(sleepers()), tabs: \(w.tabs.count)")
+            check("setup", sleepers() == 1 && w.tabs.count == 3 && w.groups.count == 2, "sleep running: \(sleepers()), tabs: \(w.tabs.count), groups: \(w.groups.count)")
             split()?.togglePauseWorkspace(nil)
             let asked = sheet() != nil
             answer(.alertFirstButtonReturn)
             check("pause asks, then pauses", asked && w.isPaused && w.tabs.isEmpty && w.displayName == "Project",
                   "asked: \(asked), paused: \(w.isPaused), open tabs: \(w.tabs.count), name: \(w.displayName)")
-            check("saved what's needed", w.paused?.tabCount == 2 && w.paused?.claudeCount == 1 && w.paused?.names == ["server", "claude split"],
+            check("saved what's needed", w.paused?.tabCount == 3 && w.paused?.claudeCount == 1 && w.paused?.names == ["server", "claude", "below"],
                   "tabs \(w.paused?.tabCount ?? 0), Claude \(w.paused?.claudeCount ?? 0), names \(w.paused?.names.map { $0 ?? "-" } ?? [])")
             store.saveNow()
         }
@@ -728,9 +733,9 @@ enum SelfTest {
             split()?.togglePauseWorkspace(nil)
             let tabs = w.tabs
             var stacked = false
-            if case .split(_, let side, _, _, _)? = tabs.last?.tree { stacked = !side }
-            check("resume reopens tabs, names and splits", !w.isPaused && tabs.map(\.displayTitle) == ["server", "claude split"] && stacked,
-                  "paused: \(w.isPaused), tabs: \(tabs.map(\.displayTitle)), split below: \(stacked)")
+            if case .split(_, let side, _, _, _)? = w.layout { stacked = !side }
+            check("resume reopens groups, tabs and names", !w.isPaused && tabs.map(\.displayTitle) == ["server", "claude", "below"] && stacked && w.groups.count == 2,
+                  "paused: \(w.isPaused), tabs: \(tabs.map(\.displayTitle)), groups \(w.groups.count), split below: \(stacked)")
             let resume = tabs.last?.panes.last?.pendingInput ?? ""
             check("Claude ready to continue in its pane", resume.contains("claude --resume pause-session"), resume.isEmpty ? "nothing typed" : resume)
             for pane in tabs.flatMap(\.panes) { pane.pendingInput = nil }
@@ -913,6 +918,93 @@ enum SelfTest {
         }
     }
 
+    private static func groupDrag(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        func split() -> MainSplitViewController? {
+            NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
+        }
+        /// A point on a group, in window coordinates: its tab row at x, or its terminal at fractions.
+        func rowPoint(_ group: TabGroup, x: CGFloat) -> NSPoint {
+            let bar = group.view.tabBar
+            return bar.convert(NSPoint(x: x, y: bar.bounds.midY), to: nil)
+        }
+        func contentPoint(_ group: TabGroup, fx: CGFloat, fy: CGFloat) -> NSPoint {
+            let area = group.view.testContentFrame
+            return group.view.convert(NSPoint(x: area.minX + area.width * fx, y: area.minY + area.height * fy), to: nil)
+        }
+        func names(_ group: TabGroup?) -> String { group?.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ") ?? "-" }
+        var a: TabGroup?, b: TabGroup?
+        at(1.5) {
+            guard let workspace = store.activeWorkspace, let first = workspace.tabs.first else { return }
+            store.rename(first, to: "A1")
+            store.addTab(to: workspace).map { store.rename($0, to: "A2") }
+            store.addTab(to: workspace).map { store.rename($0, to: "A3") }
+            a = workspace.focusedGroup
+            store.split(sideBySide: true).map { store.rename($0, to: "B1") }
+            b = workspace.focusedGroup
+        }
+        at(3.0) {
+            guard let workspace = store.activeWorkspace, let a, let b else { return }
+            check("setup: two groups", workspace.groups.count == 2 && names(a) == "A1 A2 A3" && names(b) == "B1", "\(names(a)) | \(names(b))")
+            // 1. A2 onto B's tab row, before B1.
+            let a2 = a.tabs[1]
+            let target = rowPoint(b, x: 4)
+            a.view.tabBar.testDrag(a2, toWindowPoint: target)
+            check("1 hovering another row shows its insertion line", b.view.tabBar.testInsertionShown, "shown: \(b.view.tabBar.testInsertionShown)")
+            a.view.tabBar.testEndDrag(atWindowPoint: target)
+            check("1 dropped on another row: lands there", names(a) == "A1 A3" && names(b) == "A2 B1" && workspace.activeTab === a2,
+                  "\(names(a)) | \(names(b))")
+            // 2. A3 onto B's terminal, right edge: a new group to B's right.
+            let a3 = a.tabs[1]
+            let edge = contentPoint(b, fx: 0.95, fy: 0.5)
+            a.view.tabBar.testDrag(a3, toWindowPoint: edge)
+            check("2 hovering an edge previews the split", b.view.testPreviewVisible, "preview: \(b.view.testPreviewVisible)")
+            a.view.tabBar.testEndDrag(atWindowPoint: edge)
+            let groups = workspace.groups
+            let c = groups.last
+            check("2 dropped on an edge: a new split there", groups.count == 3 && groups[1] === b && names(c) == "A3" && names(a) == "A1",
+                  "groups \(groups.map(names).joined(separator: " | "))")
+        }
+        at(4.0) {
+            guard let workspace = store.activeWorkspace, let a, let b, let c = workspace.groups.last else { return }
+            check("2 no preview left over", !b.view.testPreviewVisible && !b.view.tabBar.testInsertionShown, "preview \(b.view.testPreviewVisible)")
+            let bFrame = b.view.convert(b.view.bounds, to: nil), cFrame = c.view.convert(c.view.bounds, to: nil)
+            check("2 the new split sits right of B, both usable", cFrame.minX >= bFrame.maxX - 2 && bFrame.width > 150 && cFrame.width > 150,
+                  "B \(Int(bFrame.width)) wide, C \(Int(cFrame.width)) wide at x \(Int(cFrame.minX))")
+            // 3. A1 (A's last tab) into B's middle: it joins B, and the empty group A disappears.
+            let a1 = a.tabs[0]
+            let middle = contentPoint(b, fx: 0.5, fy: 0.5)
+            a.view.tabBar.testDrag(a1, toWindowPoint: middle)
+            a.view.tabBar.testEndDrag(atWindowPoint: middle)
+            check("3 dropped in the middle: joins; emptied group disappears", workspace.groups.count == 2 && workspace.groups.first === b && names(b) == "A2 B1 A1",
+                  "groups \(workspace.groups.map(names).joined(separator: " | "))")
+            // 4. C's only tab onto C's own edge: nothing happens.
+            let a3 = c.tabs[0]
+            let ownEdge = contentPoint(c, fx: 0.05, fy: 0.5)
+            c.view.tabBar.testDrag(a3, toWindowPoint: ownEdge)
+            let previewed = c.view.testPreviewVisible
+            c.view.tabBar.testEndDrag(atWindowPoint: ownEdge)
+            check("4 own edge with one tab: no preview, no change", !previewed && workspace.groups.count == 2 && names(c) == "A3",
+                  "previewed \(previewed), groups \(workspace.groups.count)")
+            // The layout survives a save.
+            store.saveNow()
+            let saved = (try? String(contentsOf: TerminalConfigFile.directory.appendingPathComponent("workspaces.json"), encoding: .utf8)) ?? ""
+            check("groups are saved", saved.contains("\"groups\"") && saved.contains("\"sideBySide\":true"), saved.contains("\"groups\"") ? "saved" : "missing")
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
+        }
+    }
+
     private static func tabDrag(output: String) {
         let store = WorkspaceStore.shared
         var lines: [String] = []
@@ -1013,20 +1105,26 @@ enum SelfTest {
             store.rename(a2, to: "alpha two")
             let second = store.addWorkspace(folder: "/usr", name: "Beta")
             guard let b1 = second.tabs.first else { return }
-            store.rename(b1, to: "beta split")
-            let right = store.split(b1, sideBySide: true)
-            // Once its shell is up: focus the other pane, then cd, so an unfocused pane's folder must be saved too.
+            store.rename(b1, to: "beta left")
+            // A split to the right: its own group and tab, where Claude "runs".
+            guard let right = store.split(sideBySide: true) else { return }
+            store.rename(right, to: "beta right")
+            // A second tab in the left group.
+            store.select(b1)
+            store.addTab(to: second, cwd: "/var").map { store.rename($0, to: "beta var") }
+            // Once its shell is up: focus the left group, then cd in the right one, so an unfocused
+            // group's folder must be saved too.
             @MainActor func whenReady(_ tries: Int) {
                 at(0.25) {
                     guard right.hasShownPrompt || tries == 0 else { whenReady(tries - 1); return }
-                    store.focusPane(in: b1, toward: .minX)
+                    store.select(b1)
+                    store.select(a2)
                     right.surface.performBinding("text:cd /tmp\\r")
                     waitForSave(80)
                 }
             }
-            store.addTab(to: second, cwd: "/var")
-            // Claude "starts" in the right pane: its hooks report a session there.
-            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: b1.id.uuidString, pane: right.id.uuidString,
+            // Claude "starts" in the right group's tab: its hooks report a session there.
+            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: right.id.uuidString, pane: right.focusedPane.id.uuidString,
                                                session: "selftest-session", transcript: nil, activity: nil, message: nil))
             store.select(a2)
             whenReady(120)
@@ -1035,7 +1133,7 @@ enum SelfTest {
         @MainActor func waitForSave(_ tries: Int) {
             at(0.25) {
                 let panes = store.allTabs.flatMap(\.panes)
-                let cdSeen = panes.contains { $0.cwd == "/tmp" || $0.cwd == "/private/tmp" } && panes.count == 5
+                let cdSeen = panes.filter { $0.cwd == "/tmp" || $0.cwd == "/private/tmp" }.count >= 2 && panes.count == 5
                 guard cdSeen || tries == 0 else { waitForSave(tries - 1); return }
                 at(1.5) {
                     let state = store.allTabs.flatMap { tab in tab.panes.map { "\(tab.displayTitle): \($0.cwd) prompt=\($0.hasShownPrompt)" } }
@@ -1062,18 +1160,19 @@ enum SelfTest {
         check("tab folders", alpha?.tabs.last?.cwd == "/tmp" || alpha?.tabs.last?.cwd == "/private/tmp", alpha?.tabs.last?.cwd ?? "none")
         check("active workspace and tab", store.activeWorkspace === alpha && alpha?.activeTab === alpha?.tabs.last,
               "\(store.activeWorkspace?.displayName ?? "none"), tab \(store.activeTab?.displayTitle ?? "none")")
-        let split = beta?.tabs.first
-        let panes = split?.panes ?? []
+        let groups = beta?.groups ?? []
         var sideBySide = false
-        if case .split(_, let side, _, _, _)? = split?.tree { sideBySide = side }
-        check("Beta's split came back", beta?.tabs.count == 2 && panes.count == 2 && sideBySide,
-              "tabs \(beta?.tabs.count ?? 0), panes in first tab \(panes.count), side by side \(sideBySide)")
-        check("each pane's own folder", panes.first?.cwd == "/usr" && (panes.last?.cwd == "/tmp" || panes.last?.cwd == "/private/tmp"),
-              panes.map(\.cwd).joined(separator: " | "))
-        let resume = panes.last?.pendingInput ?? ""
-        check("focused pane", split?.focusedPaneID == panes.first?.id, "left pane focused: \(split?.focusedPaneID == panes.first?.id)")
-        check("Claude resumes in its own pane", resume.contains("claude --resume selftest-session") && panes.first?.pendingInput == nil,
-              "right pane: \(resume.isEmpty ? "nothing" : resume); left pane: \(panes.first?.pendingInput ?? "nothing")")
+        if case .split(_, let side, _, _, _)? = beta?.layout { sideBySide = side }
+        let left = groups.first?.tabs ?? [], right = groups.last?.tabs ?? []
+        check("Beta's groups came back", groups.count == 2 && sideBySide && left.map(\.displayTitle) == ["beta left", "beta var"] && right.map(\.displayTitle) == ["beta right"],
+              "groups \(groups.count), side by side \(sideBySide), left \(left.map(\.displayTitle)), right \(right.map(\.displayTitle))")
+        check("each tab's own folder", left.first?.cwd == "/usr" && (right.first?.cwd == "/tmp" || right.first?.cwd == "/private/tmp"),
+              "left \(left.first?.cwd ?? "-"), right \(right.first?.cwd ?? "-")")
+        check("focused group", beta?.focusedGroup === groups.first && groups.first?.activeTab === left.first,
+              "left focused: \(beta?.focusedGroup === groups.first)")
+        let resume = right.first?.panes.first?.pendingInput ?? ""
+        check("Claude resumes in its own tab", resume.contains("claude --resume selftest-session") && left.allSatisfy { $0.panes.first?.pendingInput == nil },
+              "right: \(resume.isEmpty ? "nothing" : resume)")
         // Quitting again before pressing Return keeps the session to resume.
         store.saveNow()
         let again = (try? String(contentsOf: TerminalConfigFile.directory.appendingPathComponent("workspaces.json"), encoding: .utf8)) ?? ""
@@ -1172,79 +1271,76 @@ enum SelfTest {
             NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
         }
         func sheet() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.attachedSheet }
-        func frame(_ pane: Pane) -> NSRect { pane.surface.convert(pane.surface.bounds, to: nil) }
+        func frame(_ group: TabGroup) -> NSRect { group.view.convert(group.view.bounds, to: nil) }
         func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
         }
-        var first: Pane?, second: Pane?, third: Pane?
+        var first: TabGroup?, second: TabGroup?, third: TabGroup?
         at(3.0) {
-            guard let tab = store.activeTab else { return }
-            first = tab.focusedPane
+            guard let workspace = store.activeWorkspace else { return }
+            first = workspace.focusedGroup
             split()?.splitRight(nil)
-            second = tab.focusedPane
-            check("1 new pane focused", tab.focusedPaneID == second?.id && second?.surface.window?.firstResponder === second?.surface,
-                  "focused new: \(tab.focusedPaneID == second?.id)")
+            second = workspace.focusedGroup
+            let surface = workspace.activeTab?.surface
+            check("1 split right: a new group with its own tab, focused", workspace.groups.count == 2 && second !== first
+                  && second?.tabs.count == 1 && surface?.window?.firstResponder === surface,
+                  "groups \(workspace.groups.count), new group's tabs \(second?.tabs.count ?? 0)")
             split()?.splitDown(nil)
-            third = tab.focusedPane
+            third = workspace.focusedGroup
         }
         at(4.5) {
-            guard let tab = store.activeTab, let first, let second, let third else { return }
+            guard let workspace = store.activeWorkspace, let first, let second, let third else { return }
             let a = frame(first), b = frame(second), c = frame(third)
-            check("1 split right", b.minX >= a.maxX - 2 && a.width > 100 && b.width > 100 && abs(a.width - b.width) < 4,
-                  "left \(Int(a.width)) wide, right \(Int(b.width)) wide, right starts at \(Int(b.minX)) (left ends \(Int(a.maxX)))")
-            let dimmed = tab.panes.map { tab.paneContainer.isDimmed($0) }
-            check("2 only unfocused panes dimmed", dimmed == [true, true, false], "\(dimmed)")
-            check("2 split down", tab.panes.count == 3 && c.maxY <= b.minY + 2 && abs(c.minX - b.minX) < 2 && abs(c.height - b.height) < 4,
-                  "upper \(Int(b.height)) tall, lower \(Int(c.height)) tall, lower is below: \(c.maxY <= b.minY + 2)")
+            check("2 placed: right, then below it", b.minX >= a.maxX - 2 && abs(a.width - b.width) < 4 && c.maxY <= b.minY + 2 && abs(c.minX - b.minX) < 2,
+                  "left \(Int(a.width)) wide, right \(Int(b.width)) wide; lower below upper: \(c.maxY <= b.minY + 2)")
+            check("2 every group has its own tab row", [first, second, third].allSatisfy { $0.view.tabBar.window != nil && $0.view.tabBar.frame.height > 20 },
+                  "rows on screen: \([first, second, third].filter { $0.view.tabBar.window != nil }.count)")
+            let dimmed = workspace.groups.map(\.view.isDimmed)
+            check("2 only unfocused groups dimmed", dimmed == [true, true, false], "\(dimmed)")
+            // A new tab goes into the focused group only.
+            store.addTab(to: third)
+            check("3 new tab stays in its group", third.tabs.count == 2 && first.tabs.count == 1 && second.tabs.count == 1,
+                  "tabs per group: \(workspace.groups.map(\.tabs.count))")
         }
-        at(7.0) {
-            guard let tab = store.activeTab, let first, let second, let third else { return }
+        at(6.5) {
+            guard let workspace = store.activeWorkspace, let first, let second, let third else { return }
             split()?.focusPaneLeft(nil)
-            check("3 ⌥⌘← moves left", tab.focusedPaneID == first.id, "focused first: \(tab.focusedPaneID == first.id)")
+            check("4 ⌥⌘← focuses the left group", workspace.focusedGroup === first, "left focused: \(workspace.focusedGroup === first)")
             split()?.nextPane(nil)
-            check("3 ⌘] next pane", tab.focusedPaneID == second.id, "focused second: \(tab.focusedPaneID == second.id)")
+            check("4 ⌘] next group", workspace.focusedGroup === second, "second focused: \(workspace.focusedGroup === second)")
             split()?.previousPane(nil)
             split()?.previousPane(nil)
-            check("3 ⌘[ wraps around", tab.focusedPaneID == third.id, "focused third: \(tab.focusedPaneID == third.id)")
-            third.surface.performBinding("text:cd /tmp\\r")
+            check("4 ⌘[ wraps around", workspace.focusedGroup === third, "third focused: \(workspace.focusedGroup === third)")
+            // ⌘W on the third group's second tab, then its first: the group disappears.
+            split()?.closeTab(nil)
+            split()?.closeTab(nil)
+            check("5 ⌘W on a group's last tab removes the group", sheet() == nil && workspace.groups.count == 2 && workspace.groups.last === second,
+                  "asked: \(sheet() != nil), groups \(workspace.groups.count)")
+            store.activeTab?.surface.performBinding("text:sleep 30\\r")
         }
         at(9.0) {
-            guard let tab = store.activeTab, let first, let third else { return }
-            check("4 tab follows focused pane's folder", tab.cwd.hasSuffix("/tmp") && third.cwd.hasSuffix("/tmp") && first.cwd == NSHomeDirectory(),
-                  "tab: \(tab.cwd), other pane: \(first.cwd)")
-            split()?.focusPaneLeft(nil)
-            check("4 …and switches with focus", tab.cwd == NSHomeDirectory(), "tab: \(tab.cwd)")
-            // Idle pane: ⌘W closes it without asking; the tab stays.
-            split()?.closeTab(nil)
-            check("5 ⌘W closes the idle pane", sheet() == nil && tab.panes.count == 2 && store.activeTab === tab,
-                  "asked: \(sheet() != nil), panes left: \(tab.panes.count)")
-            tab.surface.performBinding("text:sleep 30\\r")
-        }
-        at(11.5) {
-            guard let tab = store.activeTab else { return }
+            guard let workspace = store.activeWorkspace, let first else { return }
             split()?.closeTab(nil)
             let asked = sheet() != nil
             if let sheet = sheet(), let window = sheet.sheetParent { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
-            check("6 busy pane asks; Cancel keeps it", asked && tab.panes.count == 2, "asked: \(asked), panes: \(tab.panes.count)")
-            // The other pane's shell exits: only that pane closes.
-            let busy = tab.focusedPane
-            split()?.nextPane(nil)
-            tab.surface.performBinding("text:exit\\r")
+            check("6 busy tab asks; Cancel keeps it", asked && workspace.groups.count == 2, "asked: \(asked), groups \(workspace.groups.count)")
+            // The left group's shell exits: only that group closes.
+            store.select(first.tabs[0])
+            first.tabs[0].surface.performBinding("text:exit\\r")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 MainActor.assumeIsolated {
-                    check("7 exit closes only its pane", tab.panes.count == 1 && tab.panes.first === busy && store.activeTab === tab,
-                          "panes: \(tab.panes.count), tab open: \(store.activeTab === tab)")
-                    check("7 back to one pane, not dimmed", tab.paneContainer.subviews.first is NSSplitView == false,
-                          "layout: \(type(of: tab.paneContainer.subviews.first!))")
-                    // A theme switch keeps split terminals running and on screen.
+                    check("7 exit closes only its group", workspace.groups.count == 1 && store.activeWorkspace === workspace,
+                          "groups \(workspace.groups.count)")
+                    check("7 one group, not dimmed", workspace.groups.first?.view.isDimmed == false, "dimmed: \(workspace.groups.first?.view.isDimmed ?? true)")
+                    // A theme switch keeps every group's terminal running and on screen.
                     Settings.themeID = "ocean"
                     split()?.splitRight(nil)
                     Appearance.apply()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         MainActor.assumeIsolated {
                             let window = NSApp.windows.first { $0.contentViewController is MainSplitViewController }
-                            let onScreen = store.activeTab?.panes.allSatisfy { $0.surface.window === window } ?? false
-                            check("8 theme switch keeps panes", store.activeTab?.panes.count == 2 && onScreen, "panes on screen: \(onScreen)")
+                            let onScreen = workspace.groups.allSatisfy { $0.activeTab?.surface.window === window && $0.view.window === window }
+                            check("8 theme switch keeps groups", workspace.groups.count == 2 && onScreen, "groups on screen: \(onScreen)")
                             Settings.themeID = "dork"
                             Appearance.apply()
                             lines.append(failed ? "FAIL" : "PASS")

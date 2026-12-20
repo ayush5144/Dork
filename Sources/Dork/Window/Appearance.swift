@@ -20,7 +20,8 @@ enum Appearance {
         load()
         GhosttyRuntime.shared.reloadConfig(updateSurfaces: true)
         // Pane layouts are owned by their tabs, not the window: rebuild them in the new colors too.
-        for tab in WorkspaceStore.shared.allTabs { tab.layoutPanes() }
+        for tab in WorkspaceStore.shared.allTabs { tab.paneContainer.show(tab.tree, focused: tab.focusedPaneID) }
+        for group in WorkspaceStore.shared.allGroups { group.rebuildView() }
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
