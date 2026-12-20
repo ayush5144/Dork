@@ -13,6 +13,11 @@ final class TabBarView: NSView {
     var onRename: ((Tab) -> Void)?
     var onCloseOthers: ((Tab) -> Void)?
     var onMove: ((Tab, Int) -> Void)?
+    /// A tab dropped outside the bar: (tab, window point). The terminal area moves it to the workspace
+    /// card under the pointer, if any.
+    var onDropOutside: ((Tab, NSPoint) -> Void)?
+    /// While dragging outside the bar: the window point (nil when the drag ends), to highlight a target.
+    var onDragHover: ((NSPoint?) -> Void)?
 
     var preferredTabWidth: CGFloat = 200 {
         didSet { if oldValue != preferredTabWidth { needsLayout = true } }
@@ -67,7 +72,7 @@ final class TabBarView: NSView {
             item.onRename = { [weak self, weak item] in if let tab = item?.tab { self?.onRename?(tab) } }
             item.onCloseOthers = { [weak self, weak item] in if let tab = item?.tab { self?.onCloseOthers?(tab) } }
             item.onDrag = { [weak self] tab, windowPoint in self?.drag(tab, to: windowPoint) }
-            item.onDragEnd = { [weak self] in self?.endDrag() }
+            item.onDragEnd = { [weak self] point in self?.endDrag(at: point) }
             strip.addSubview(item)
             items.append(item)
         }
@@ -118,21 +123,34 @@ final class TabBarView: NSView {
     @objc private func newTabClicked() { onNewTab?() }
 
     // MARK: Dragging tabs
+    //
+    // Like browsers and Ghostty: a floating copy of the tab follows the pointer (in its own small
+    // window, so it can leave the bar), the tab itself stays put, dimmed, and an accent line shows
+    // where it will land. Nothing moves until the drop. Held near an edge, the row scrolls. Dropped on
+    // a workspace card, the tab moves to that workspace; dropped anywhere else, nothing happens.
 
     private var dragged: Tab?
     private var dragPoint: NSPoint = .zero
+    private var grabOffset: NSPoint = .zero
+    private var ghost: NSWindow?
+    private let insertionLine = FilledView(Theme.accent)
     private var edgeTimer: Timer?
     /// Within this distance of a visible edge (or past it), the row scrolls while you drag.
     private static let edgeZone: CGFloat = 40
 
-    /// Drag to reorder: the tab moves to whichever slot the pointer is over. Held near (or past) an
-    /// edge, the row keeps scrolling so a tab can be dragged to a slot that was out of view.
     private func drag(_ tab: Tab, to windowPoint: NSPoint) {
-        dragged = tab
+        if dragged !== tab {
+            dragged = tab
+            beginDrag(tab, at: windowPoint)
+        }
         dragPoint = windowPoint
-        moveDragged()
+        moveGhost()
+        let inside = isOverBar(windowPoint)
+        insertionLine.isHidden = !inside
+        onDragHover?(inside ? nil : windowPoint)
+        if inside { placeInsertionLine() }
         let x = scroll.convert(windowPoint, from: nil).x
-        let nearEdge = x < Self.edgeZone || x > scroll.bounds.width - Self.edgeZone
+        let nearEdge = inside && (x < Self.edgeZone || x > scroll.bounds.width - Self.edgeZone)
         if nearEdge, edgeTimer == nil {
             // Common modes: keeps firing while AppKit tracks the mouse or animates.
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
@@ -145,10 +163,58 @@ final class TabBarView: NSView {
         }
     }
 
-    private func moveDragged() {
-        guard let dragged, tabWidth > 0 else { return }
+    private func beginDrag(_ tab: Tab, at windowPoint: NSPoint) {
+        guard let item = items.first(where: { $0.tab === tab }), let window else { return }
+        grabOffset = item.convert(windowPoint, from: nil)
+        item.alphaValue = 0.35
+        // The floating copy: a picture of the tab in a borderless, click-through window.
+        let image = NSImage(size: item.bounds.size)
+        if let rep = item.bitmapImageRepForCachingDisplay(in: item.bounds) {
+            item.cacheDisplay(in: item.bounds, to: rep)
+            image.addRepresentation(rep)
+        }
+        let panel = NSWindow(contentRect: NSRect(origin: .zero, size: item.bounds.size), styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        let view = NSImageView(frame: NSRect(origin: .zero, size: item.bounds.size))
+        view.image = image
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 6
+        view.layer?.masksToBounds = true
+        view.layer?.backgroundColor = Theme.panelRaised.cgColor
+        view.alphaValue = 0.92
+        panel.contentView = view
+        window.addChildWindow(panel, ordered: .above)
+        ghost = panel
+        insertionLine.frame = NSRect(x: 0, y: 4, width: 2, height: max(0, strip.bounds.height - 8))
+        strip.addSubview(insertionLine)
+    }
+
+    private func moveGhost() {
+        guard let ghost, let window else { return }
+        let screen = window.convertPoint(toScreen: dragPoint)
+        ghost.setFrameOrigin(NSPoint(x: screen.x - grabOffset.x, y: screen.y - grabOffset.y))
+    }
+
+    /// Over the tab row (with some slack above and below, so a slightly wobbly drag still counts).
+    private func isOverBar(_ windowPoint: NSPoint) -> Bool {
+        let point = convert(windowPoint, from: nil)
+        return bounds.insetBy(dx: 0, dy: -18).contains(point)
+    }
+
+    /// The slot boundary nearest the pointer: 0 (before the first tab) … count (after the last).
+    private var insertionIndex: Int {
+        guard tabWidth > 0 else { return 0 }
         let x = strip.convert(dragPoint, from: nil).x
-        onMove?(dragged, max(0, min(Int(x / tabWidth), items.count - 1)))
+        return max(0, min(Int((x / tabWidth).rounded()), items.count))
+    }
+
+    private func placeInsertionLine() {
+        let x = CGFloat(insertionIndex) * tabWidth
+        insertionLine.frame.origin.x = min(max(x - 1, 0), max(0, strip.bounds.width - 2))
     }
 
     /// One step of edge scrolling, faster the further past the edge the pointer is.
@@ -165,7 +231,7 @@ final class TabBarView: NSView {
         guard target != origin else { return }
         scroll.contentView.scroll(to: NSPoint(x: target, y: 0))
         scroll.reflectScrolledClipView(scroll.contentView)
-        moveDragged()
+        placeInsertionLine()
     }
 
     private func stopEdgeScroll() {
@@ -173,15 +239,37 @@ final class TabBarView: NSView {
         edgeTimer = nil
     }
 
-    private func endDrag() {
+    /// The drop: into the row at the insertion line, onto a workspace card, or nowhere (cancel).
+    private func endDrag(at windowPoint: NSPoint) {
         stopEdgeScroll()
-        dragged = nil
+        dragPoint = windowPoint
+        if let ghost { ghost.parent?.removeChildWindow(ghost); ghost.orderOut(nil) }
+        ghost = nil
+        insertionLine.removeFromSuperview()
+        onDragHover?(nil)
+        defer {
+            for item in items { item.alphaValue = 1 }
+            dragged = nil
+        }
+        guard let tab = dragged else { return }
+        if isOverBar(windowPoint) {
+            guard let from = items.firstIndex(where: { $0.tab === tab }) else { return }
+            let slot = insertionIndex
+            let to = slot > from ? slot - 1 : slot
+            if to != from { onMove?(tab, to) }
+        } else {
+            onDropOutside?(tab, windowPoint)
+        }
     }
 
     #if DEBUG
     /// For self-tests: drag a tab with the pointer at `x` in the bar's own coordinates.
     func testDrag(_ tab: Tab, toBarX x: CGFloat) { drag(tab, to: convert(NSPoint(x: x, y: bounds.midY), to: nil)) }
-    func testEndDrag() { endDrag() }
+    func testDrag(_ tab: Tab, toWindowPoint point: NSPoint) { drag(tab, to: point) }
+    func testEndDrag() { endDrag(at: dragPoint) }
+    func testEndDrag(atWindowPoint point: NSPoint) { endDrag(at: point) }
+    var testGhostVisible: Bool { ghost?.isVisible == true }
+    var testOrder: [Tab] { items.compactMap(\.tab) }
     var testScrollOffset: CGFloat { scroll.contentView.bounds.minX }
     var testVisibleWidth: CGFloat { scroll.frame.width }
     var testTabWidth: CGFloat { tabWidth }
@@ -225,7 +313,7 @@ final class TabItemView: NSView {
     /// Dragging: the tab picked up when the drag started (item views are reused, so after a
     /// reorder this view may show another tab) and the pointer in window coordinates.
     var onDrag: ((Tab, NSPoint) -> Void)?
-    var onDragEnd: (() -> Void)?
+    var onDragEnd: ((NSPoint) -> Void)?
     private var draggedTab: Tab?
     private var dragStart: NSPoint?
     private var isDragging = false
@@ -325,13 +413,13 @@ final class TabItemView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let dragStart else { return }
         // A few points of movement before it counts as a drag, so clicks stay clicks.
-        if !isDragging, abs(event.locationInWindow.x - dragStart.x) < 5 { return }
+        if !isDragging, hypot(event.locationInWindow.x - dragStart.x, event.locationInWindow.y - dragStart.y) < 5 { return }
         isDragging = true
         if let draggedTab { onDrag?(draggedTab, event.locationInWindow) }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isDragging { onDragEnd?() }
+        if isDragging { onDragEnd?(event.locationInWindow) }
         dragStart = nil
         draggedTab = nil
         isDragging = false

@@ -929,50 +929,72 @@ enum SelfTest {
         func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
         }
-        func bar() -> TabBarView? {
-            (NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController)?.terminalArea.tabBar
+        func split() -> MainSplitViewController? {
+            NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
         }
+        func bar() -> TabBarView? { split()?.terminalArea.tabBar }
+        var main: Workspace?
+        var other: Workspace?
         at(1.5) {
             guard let workspace = store.activeWorkspace else { return }
+            main = workspace
+            store.rename(workspace, to: "Main")
+            other = store.addWorkspace(name: "Other")
+            store.select(workspace)
+            for _ in 2...10 { store.addTab(to: workspace) }
             for (index, tab) in workspace.tabs.enumerated() { tab.customTitle = "T\(index + 1)" }
-            for number in 2...10 { store.addTab(to: workspace)?.customTitle = "T\(number)" }
             store.select(workspace.tabs[0])
-            // Each tab keeps its name; drag uses names to check order.
-            for (index, tab) in workspace.tabs.enumerated() { tab.customTitle = "T\(index + 1)" }
         }
+        func names(_ workspace: Workspace?) -> String { workspace?.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ") ?? "" }
         at(3.0) {
-            guard let workspace = store.activeWorkspace, let bar = bar() else { return }
-            let names = { workspace.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ") }
+            guard let workspace = main, let bar = bar() else { return }
             let first = workspace.tabs[0]
             let width = bar.testTabWidth
             check("setup: row overflows", bar.testVisibleWidth < width * CGFloat(workspace.tabs.count),
                   "\(workspace.tabs.count) tabs × \(Int(width)) pt in \(Int(bar.testVisibleWidth)) pt")
-            // Drag T1 rightwards one slot at a time, to slot 3 (0-based), like a real drag.
-            for slot in 1...3 { bar.testDrag(first, toBarX: width * (CGFloat(slot) + 0.5) - bar.testScrollOffset) }
+            // Drag T1 to the boundary after T4: a floating copy follows, nothing moves until the drop.
+            for slot in [1.0, 2.0, 3.0, 4.0] { bar.testDrag(first, toBarX: width * CGFloat(slot) + 3 - bar.testScrollOffset) }
+            check("while dragging: floating copy, order unchanged", bar.testGhostVisible && names(workspace).hasPrefix("T1 T2 T3 T4"),
+                  "copy shown: \(bar.testGhostVisible), order \(names(workspace))")
             bar.testEndDrag()
-            check("drag across 3 slots moves the same tab", workspace.tabs.firstIndex { $0 === first } == 3, names())
-            // Hold it at the right edge: the row scrolls and the tab reaches the end.
+            check("drop lands at the line", names(workspace).hasPrefix("T2 T3 T4 T1 T5") && !bar.testGhostVisible, names(workspace))
+            // Hold it at the right edge until the row has scrolled to the end, then drop.
             bar.testDrag(first, toBarX: bar.testVisibleWidth - 5)
         }
-        // Wait (up to 8 s, polling) until the tab has reached the last slot: on a busy Mac the first
-        // scroll steps can come late.
         func waitForEnd(_ tries: Int) {
             at(0.25) {
-                guard let workspace = store.activeWorkspace, let bar = bar() else { return }
-                let index = workspace.tabs.firstIndex { $0.customTitle == "T1" } ?? -1
-                if index != workspace.tabs.count - 1, tries > 0 { waitForEnd(tries - 1); return }
-                let names = workspace.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ")
-                check("holding at the edge scrolls the row", bar.testScrollOffset > 1, "scrolled \(Int(bar.testScrollOffset)) pt")
-                check("…and the tab reaches the last slot", index == workspace.tabs.count - 1, names)
+                guard let workspace = main, let bar = bar() else { return }
+                let maxOffset = bar.testTabWidth * CGFloat(workspace.tabs.count) - bar.testVisibleWidth
+                if bar.testScrollOffset < maxOffset - 1, tries > 0 { waitForEnd(tries - 1); return }
+                check("holding at the edge scrolls the row", bar.testScrollOffset > 1, "scrolled \(Int(bar.testScrollOffset)) of \(Int(maxOffset)) pt")
                 bar.testEndDrag()
-                let offset = bar.testScrollOffset
-                at(0.5) {
-                    check("scrolling stops when the drag ends", abs(bar.testScrollOffset - offset) < 1, "offset \(Int(offset)) → \(Int(bar.testScrollOffset))")
-                    finish()
+                check("…and the drop lands at the end", workspace.tabs.last?.customTitle == "T1", names(workspace))
+                // Dropped in the middle of the terminal: nothing happens.
+                let before = names(workspace)
+                let t2 = workspace.tabs[0]
+                if let window = bar.window, let content = window.contentView {
+                    let middle = NSPoint(x: content.bounds.midX, y: content.bounds.midY - 100)
+                    bar.testDrag(t2, toWindowPoint: middle)
+                    bar.testEndDrag(atWindowPoint: middle)
                 }
+                check("drop elsewhere does nothing", names(workspace) == before && store.workspaces.count == 2, names(workspace))
+                // Dropped on the Other workspace's card: the tab moves there.
+                guard let other, let sidebar = split()?.sidebar,
+                      let row = store.workspaces.firstIndex(where: { $0 === other }) else { finish(); return }
+                let table = sidebar.view.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first
+                guard let table else { check("sidebar", false, "no table"); finish(); return }
+                let rect = table.rect(ofRow: row)
+                let card = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+                bar.testDrag(t2, toWindowPoint: card)
+                let highlighted = (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.isDropTarget == true
+                bar.testEndDrag(atWindowPoint: card)
+                check("hovering a card highlights it", highlighted, "highlighted: \(highlighted)")
+                check("drop on a card moves the tab there", other.tabs.contains { $0 === t2 } && !workspace.tabs.contains { $0 === t2 } && store.activeWorkspace === other,
+                      "Other: \(names(other)); Main has \(workspace.tabs.count) tabs; open: \(store.activeWorkspace?.displayName ?? "none")")
+                finish()
             }
         }
-        at(3.2) { waitForEnd(32) }
+        at(3.5) { waitForEnd(40) }
     }
 
     /// Phase 1 of the crash test: builds two workspaces with tabs, names, a split and a Claude

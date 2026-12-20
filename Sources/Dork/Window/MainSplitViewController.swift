@@ -4,7 +4,7 @@ import AppKit
 /// Menus, shortcuts and the command palette all call the actions here, so they behave the same.
 @MainActor
 final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation {
-    private let sidebar = WorkspaceSidebarViewController()
+    private(set) var sidebar = WorkspaceSidebarViewController()
     private(set) var terminalArea = TerminalAreaViewController()
     private(set) var rightPanel = RightPanelViewController()
     // Plain items on purpose: the system sidebar/inspector styles add their own materials and
@@ -176,6 +176,18 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     }
 
     /// Like cmux: closing a workspace always asks, since it closes all of its tabs at once.
+    // MARK: Dragging tabs to workspaces
+
+    /// A tab dropped outside the tab bar: onto a workspace card moves it there; elsewhere, nothing.
+    func dropTab(_ tab: Tab, at windowPoint: NSPoint) {
+        guard !sidebarItem.isCollapsed, let target = sidebar.workspace(atWindowPoint: windowPoint) else { return }
+        WorkspaceStore.shared.moveTab(tab, toWorkspace: target)
+    }
+
+    func tabDragHover(at windowPoint: NSPoint?) {
+        sidebar.highlightDropTarget(at: sidebarItem.isCollapsed ? nil : windowPoint)
+    }
+
     // MARK: Pausing
 
     /// File → Pause / Resume Workspace: toggles the active workspace.

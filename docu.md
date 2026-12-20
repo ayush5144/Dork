@@ -246,3 +246,10 @@
 - MainSplitViewController.requestPauseAll; palette: Pause All / Resume All Workspaces
 - SelfTest pause: menus and Pause All; architecture.md (sidebar)
 
+## 2026-12-20 — Browser-style tab dragging, drop tabs on workspaces; sidebar footer; install and memory fixes
+
+- TabBarView: floating copy, insertion line, drop at the line; drop on a card moves the tab (WorkspaceStore.moveTab(toWorkspace:), sidebar highlight)
+- Sidebar: card ⋯ removed; options button bottom left; chevron folds the memory bars (Settings.memoryBarsCollapsed)
+- build-app.sh checks with ps (pgrep missed Dork, so --install didn't quit it); SystemMemory asks host_statistics64 for only the fields it reads
+- SelfTest: tabdrag rewritten (8 checks), workspacedrag (chevron); architecture.md, setup.md
+

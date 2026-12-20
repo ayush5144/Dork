@@ -26,6 +26,8 @@ final class TerminalAreaViewController: NSViewController {
         tabBar.onRename = { [weak self] tab in self?.rename(tab) }
         tabBar.onCloseOthers = { [weak self] tab in self?.closeOthers(than: tab) }
         tabBar.onMove = { tab, index in WorkspaceStore.shared.moveTab(tab, to: index) }
+        tabBar.onDropOutside = { [weak self] tab, point in (self?.parent as? MainSplitViewController)?.dropTab(tab, at: point) }
+        tabBar.onDragHover = { [weak self] point in (self?.parent as? MainSplitViewController)?.tabDragHover(at: point) }
 
         let message = emptyMessage
         let hint = emptyHint

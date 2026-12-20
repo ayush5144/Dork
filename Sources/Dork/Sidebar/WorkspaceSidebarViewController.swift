@@ -267,6 +267,28 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
     }
 
+    // MARK: Dropping tabs on cards
+
+    /// The workspace whose card is under a window point (a tab being dragged there).
+    func workspace(atWindowPoint point: NSPoint) -> Workspace? {
+        guard view.window != nil else { return nil }
+        let local = table.convert(point, from: nil)
+        guard table.visibleRect.contains(local) else { return nil }
+        let row = table.row(at: local)
+        let workspaces = WorkspaceStore.shared.workspaces
+        return workspaces.indices.contains(row) ? workspaces[row] : nil
+    }
+
+    /// Highlights the card a dragged tab would land on (nil: none).
+    func highlightDropTarget(at point: NSPoint?) {
+        let target = point.flatMap(workspace(atWindowPoint:))
+        let workspaces = WorkspaceStore.shared.workspaces
+        table.enumerateAvailableRowViews { _, row in
+            let isTarget = workspaces.indices.contains(row) && workspaces[row] === target && target !== WorkspaceStore.shared.activeWorkspace
+            (self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.isDropTarget = isTarget
+        }
+    }
+
     /// The bottom-left button: options for all workspaces, opening upwards.
     @objc private func optionsClicked(_ sender: NSButton) {
         let menu = NSMenu()
@@ -405,6 +427,15 @@ final class WorkspaceRowView: NSTableCellView {
     private let closeButton = Theme.iconButton("xmark", tooltip: "Close Workspace (⇧⌘W)", action: #selector(closeClicked), target: nil)
     private var active = false
     private var hovered = false { didSet { updateHover() } }
+    /// A dragged tab would land here: an accent outline.
+    var isDropTarget = false {
+        didSet {
+            guard isDropTarget != oldValue else { return }
+            layer?.borderWidth = isDropTarget ? 2 : (active ? 1 : 0)
+            layer?.borderColor = (isDropTarget ? Theme.accent : Theme.accent.withAlphaComponent(0.35)).cgColor
+        }
+    }
+
     /// Picked up and being dragged: raised with a shadow, so it's clear which card is moving.
     var isLifted = false {
         didSet {

@@ -289,6 +289,26 @@ final class WorkspaceStore {
         changed()
     }
 
+    /// Drag a tab onto another workspace's card: it moves there (terminals keep running) and opens.
+    /// A workspace left without tabs closes, like closing its last tab would.
+    func moveTab(_ tab: Tab, toWorkspace target: Workspace) {
+        guard let source = tab.workspace, source !== target, let index = source.tabs.firstIndex(where: { $0 === tab }) else { return }
+        if target.isPaused { resume(target) }
+        source.tabs.remove(at: index)
+        if source.activeTabID == tab.id {
+            source.activeTabID = (source.tabs.indices.contains(index) ? source.tabs[index] : source.tabs.last)?.id
+        }
+        tab.workspace = target
+        target.tabs.append(tab)
+        target.activeTabID = tab.id
+        activeWorkspaceID = target.id
+        if source.tabs.isEmpty, !source.isPaused, workspaces.count > 1 {
+            close(source)
+            return
+        }
+        changed()
+    }
+
     /// Drag to reorder: moves a workspace to `index` in the sidebar.
     func moveWorkspace(from: Int, to index: Int) {
         guard workspaces.indices.contains(from) else { return }

@@ -41,7 +41,7 @@ scripts/build-app.sh            # release build into build/Dork.app
 scripts/build-app.sh --install  # also copies it to /Applications (quit Dork first)
 ```
 
-`--install` asks a running Dork to quit (it asks you first if something is running), copies the app, and registers it with Launch Services and Spotlight so it shows up in Spotlight and Launchpad. If Spotlight's index is read-only (`mdutil -s /System/Volumes/Data`), run `sudo mdutil -i on /System/Volumes/Data`.
+`--install` asks a running Dork to quit (it asks you first if something is running; it checks with `ps`, since `pgrep -f` can't see Dork on some Macs), copies the app, and registers it with Launch Services and Spotlight so it shows up in Spotlight and Launchpad. If Spotlight's index is read-only (`mdutil -s /System/Volumes/Data`), run `sudo mdutil -i on /System/Volumes/Data`.
 
 Debug builds (`swift run Dork`) keep their files in `~/.dork-dev`, never touching the installed app's `~/.dork`.
 
