@@ -205,6 +205,12 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         case .app(let usage):
             let cell = AppMemoryRowView()
             cell.configure(usage, maxMemory: AgentMonitor.shared.apps.first?.memory ?? 1)
+            if usage.canQuit {
+                cell.menu = appMenu(for: usage)
+                cell.onMenuButton = { [weak cell] button in
+                    cell?.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+                }
+            }
             return cell
         case .session(let session):
             let cell = AgentRowView()
@@ -219,6 +225,43 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     }
 
     // MARK: Actions
+
+    /// Quit, Force Quit… and Show in Finder for a regular app in All apps.
+    private func appMenu(for usage: SystemMemory.AppUsage) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("Quit \(usage.name)") { [weak self] in
+            SystemMemory.quit(usage)
+            self?.refreshSoon()
+        })
+        menu.addItem(ClosureMenuItem("Force Quit \(usage.name)…") { [weak self] in self?.confirmForceQuit(usage) })
+        menu.addItem(.separator())
+        if let path = usage.appPath {
+            menu.addItem(ClosureMenuItem("Show in Finder") { NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") })
+        }
+        return menu
+    }
+
+    private func confirmForceQuit(_ usage: SystemMemory.AppUsage) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Force quit \(usage.name)?"
+        alert.informativeText = "It ends at once (\(usage.processes) process\(usage.processes == 1 ? "" : "es"), \(Format.memory(usage.memory))). Unsaved changes in it are lost."
+        alert.addButton(withTitle: "Force Quit")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            SystemMemory.forceQuit(usage)
+            self?.refreshSoon()
+        }
+    }
+
+    /// Re-measure shortly after quitting something, so the list updates.
+    private func refreshSoon() {
+        for delay in [1.0, 3.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { AgentMonitor.shared.refresh() } }
+        }
+    }
 
     func toggleProcesses(_ session: AgentSession) {
         if expanded.contains(session.pid) { expanded.remove(session.pid) } else { expanded.insert(session.pid) }
@@ -458,11 +501,20 @@ final class AppMemoryRowView: NSView {
     private let memory = Theme.label("", size: 12, mono: true)
     private let detail = Theme.label("", size: 10.5, color: Theme.faint)
     private let bar = MemoryBar()
+    /// "⋯" for apps that can be quit; shows the row's menu (also on right-click).
+    var onMenuButton: ((NSButton) -> Void)? { didSet { more.isHidden = onMenuButton == nil } }
+    private lazy var more: NSButton = {
+        let button = Theme.iconButton("ellipsis.circle", tooltip: "Quit, Force Quit…", action: #selector(moreClicked), target: self)
+        button.isHidden = true
+        return button
+    }()
+
+    @objc private func moreClicked() { onMenuButton?(more) }
 
     init() {
         super.init(frame: .zero)
         memory.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for view in [icon, name, memory, detail, bar] as [NSView] {
+        for view in [icon, name, memory, detail, bar, more] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -474,8 +526,11 @@ final class AppMemoryRowView: NSView {
             name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             name.centerYAnchor.constraint(equalTo: icon.centerYAnchor, constant: -1),
             memory.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 8),
-            memory.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            memory.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4),
             memory.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            more.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            more.widthAnchor.constraint(equalToConstant: 20),
             detail.leadingAnchor.constraint(equalTo: name.leadingAnchor),
             detail.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 1),
             bar.leadingAnchor.constraint(equalTo: detail.trailingAnchor, constant: 8),
@@ -531,4 +586,21 @@ final class ClosureButton: NSButton {
     }
 
     @objc private func run() { handler?() }
+}
+
+/// A menu item that runs a closure.
+@MainActor
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func run() { handler() }
 }

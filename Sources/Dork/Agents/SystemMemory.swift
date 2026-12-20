@@ -20,6 +20,17 @@ enum SystemMemory {
         let appPath: String?
         let memory: UInt64
         let processes: Int
+        /// Its processes (with start times, so a reused pid is never signalled).
+        var pids: [(pid: pid_t, startTime: Int)] = []
+
+        /// What Dork lets you do with it: quit regular apps; nothing for macOS itself, Dork, or
+        /// loose programs (node, python, claude: those include Claude's own helpers).
+        var canQuit: Bool {
+            guard let appPath else { return false }
+            if appPath.hasPrefix("/System/") || appPath.hasPrefix("/usr/") || appPath.hasPrefix("/Library/Apple/") { return false }
+            if appPath == Bundle.main.bundlePath || (appPath as NSString).lastPathComponent == "Dork.app" { return false }
+            return true
+        }
     }
 
     /// Cheap: a few kernel calls.
@@ -55,17 +66,19 @@ enum SystemMemory {
     /// (the outermost `.app` in the executable's path), sorted largest first.
     /// Other users' and system processes can't be read individually; the caller shows them as one line.
     static func apps(from records: [ProcessScanner.Record]) -> [AppUsage] {
-        var groups: [String: (name: String, appPath: String?, memory: UInt64, count: Int)] = [:]
+        var groups: [String: (name: String, appPath: String?, memory: UInt64, count: Int, pids: [(pid_t, Int)])] = [:]
         for record in records {
             guard let footprint = ProcessScanner.usage(of: record.pid)?.footprint, footprint > 0 else { continue }
             let path = executablePath(record.pid)
             let (key, name, appPath) = group(for: path, pid: record.pid)
-            var entry = groups[key] ?? (name, appPath, 0, 0)
+            var entry = groups[key] ?? (name, appPath, 0, 0, [])
             entry.memory += footprint
             entry.count += 1
+            entry.pids.append((record.pid, record.startTime))
             groups[key] = entry
         }
-        return groups.map { AppUsage(id: $0.key, name: $0.value.name, appPath: $0.value.appPath, memory: $0.value.memory, processes: $0.value.count) }
+        return groups.map { AppUsage(id: $0.key, name: $0.value.name, appPath: $0.value.appPath, memory: $0.value.memory,
+                                     processes: $0.value.count, pids: $0.value.pids.map { (pid: $0.0, startTime: $0.1) }) }
             .sorted { $0.memory > $1.memory }
     }
 
@@ -93,5 +106,30 @@ enum SystemMemory {
         let nameLength = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
         let name = String(decoding: nameBuffer.prefix(Int(max(0, nameLength))).map { UInt8(bitPattern: $0) }, as: UTF8.self)
         return ("program:" + name, name.isEmpty ? "pid \(pid)" : name, nil)
+    }
+
+    // MARK: Quitting apps
+
+    /// The running app for a group, if macOS knows it as an app (has a Dock-style process).
+    @MainActor
+    static func runningApp(_ usage: AppUsage) -> NSRunningApplication? {
+        guard let path = usage.appPath else { return nil }
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL.path == path }
+    }
+
+    /// Like ⌘Q: the app may ask to save first, or refuse. Background-only apps get a polite SIGTERM.
+    @MainActor
+    static func quit(_ usage: AppUsage) {
+        guard usage.canQuit else { return }
+        if let app = runningApp(usage), app.terminate() { return }
+        for (pid, start) in usage.pids where ProcessScanner.startTime(of: pid) == start { kill(pid, SIGTERM) }
+    }
+
+    /// Like Force Quit in the Apple menu: ends it at once, unsaved changes are lost.
+    @MainActor
+    static func forceQuit(_ usage: AppUsage) {
+        guard usage.canQuit else { return }
+        runningApp(usage)?.forceTerminate()
+        for (pid, start) in usage.pids where ProcessScanner.startTime(of: pid) == start { kill(pid, SIGKILL) }
     }
 }

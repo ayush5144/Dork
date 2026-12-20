@@ -17,6 +17,8 @@ import GhosttyKit
 /// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
 ///   sort) selects that segment, with the right panel opened from its title-bar button.
 /// - workspacedrag: dragging a workspace card reorders it live; it can't be dragged out of the list.
+/// - quitapps: which All apps rows can be quit (not macOS, Dork, or loose programs) and that Quit /
+///   Force Quit end a stand-in app's processes. No real app is touched.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
@@ -40,6 +42,7 @@ enum SelfTest {
         if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
         if arguments[index + 1] == "workspacedrag" { workspaceDrag(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "quitapps" { quitApps(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
@@ -591,6 +594,61 @@ enum SelfTest {
                 lines.append(failed ? "FAIL" : "PASS")
                 try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
                 exit(failed ? 1 : 0)
+            }
+        }
+    }
+
+    private static func quitApps(output: String) {
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func usage(_ path: String?, name: String = "X", pids: [(pid: pid_t, startTime: Int)] = []) -> SystemMemory.AppUsage {
+            SystemMemory.AppUsage(id: path ?? name, name: name, appPath: path, memory: 0, processes: pids.count, pids: pids)
+        }
+        let rules: [(String, Bool, Bool)] = [
+            ("/Applications/Google Chrome.app", usage("/Applications/Google Chrome.app").canQuit, true),
+            ("/System/Library/CoreServices/Dock.app", usage("/System/Library/CoreServices/Dock.app").canQuit, false),
+            ("/System/Library/PrivateFrameworks/SkyLight.framework/…/WindowServer", usage(nil, name: "WindowServer").canQuit, false),
+            ("Dork.app", usage("/Applications/Dork.app").canQuit, false),
+            ("node (loose program)", usage(nil, name: "node").canQuit, false),
+        ]
+        let wrong = rules.filter { $0.1 != $0.2 }.map(\.0)
+        check("who can be quit", wrong.isEmpty, wrong.isEmpty ? "apps yes; macOS, Dork, loose programs no" : "wrong: \(wrong.joined(separator: ", "))")
+        func spawn(_ script: String) -> Process {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", script]
+            try? p.run()
+            return p
+        }
+        // Stand-ins for an app's processes: one that quits politely, one that ignores it.
+        let polite = spawn("while :; do sleep 1; done")
+        let stubborn = spawn("trap '' TERM; while :; do sleep 1; done")
+        let bystander = spawn("while :; do sleep 1; done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            MainActor.assumeIsolated {
+                func entry(_ p: Process) -> (pid: pid_t, startTime: Int) { (p.processIdentifier, ProcessScanner.startTime(of: p.processIdentifier) ?? 0) }
+                let fake = usage("/tmp/Dork Selftest Stand-in.app", pids: [entry(polite), entry(stubborn)])
+                SystemMemory.quit(fake)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    MainActor.assumeIsolated {
+                        check("Quit asks politely", !polite.isRunning && stubborn.isRunning, "polite ended: \(!polite.isRunning), stubborn still up: \(stubborn.isRunning)")
+                        SystemMemory.forceQuit(fake)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                            MainActor.assumeIsolated {
+                                check("Force Quit ends the rest", !stubborn.isRunning, "stubborn running: \(stubborn.isRunning)")
+                                check("other processes untouched", bystander.isRunning, "running: \(bystander.isRunning)")
+                                bystander.terminate()
+                                lines.append(failed ? "FAIL" : "PASS")
+                                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                                exit(failed ? 1 : 0)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
