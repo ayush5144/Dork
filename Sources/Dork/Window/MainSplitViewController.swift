@@ -176,7 +176,48 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     }
 
     /// Like cmux: closing a workspace always asks, since it closes all of its tabs at once.
+    // MARK: Pausing
+
+    /// File → Pause / Resume Workspace: toggles the active workspace.
+    @objc func togglePauseWorkspace(_ sender: Any?) {
+        guard let workspace = WorkspaceStore.shared.activeWorkspace else { return }
+        if workspace.isPaused { WorkspaceStore.shared.resume(workspace) } else { requestPause(workspace) }
+    }
+
+    /// Asks before pausing: what it frees, and that running programs stop.
+    func requestPause(_ workspace: Workspace) {
+        guard !workspace.isPaused, !workspace.tabs.isEmpty, let window = view.window else { return }
+        let tabs = workspace.tabs.count
+        let claude = workspace.tabs.reduce(0) { count, tab in count + tab.panes.filter { WorkspaceStore.claude(in: $0, of: tab) != nil }.count }
+        let busy = workspace.tabs.filter { $0.needsConfirmBeforeClosing && $0.agentSession == nil }.count
+        let memory = workspace.memoryInUse
+        let alert = NSAlert()
+        alert.messageText = "Pause “\(workspace.displayName)”?"
+        var text = "Its \(tabs == 1 ? "tab closes" : "\(tabs) tabs close") to free memory\(memory > 0 ? " (about \(Format.memory(memory)))" : ""). "
+        text += "Resume reopens them with their splits and folders"
+        text += claude > 0 ? ", and \(claude == 1 ? "its Claude conversation is" : "its \(claude) Claude conversations are") ready to continue." : "."
+        if busy > 0 { text += "\n\n\(busy == 1 ? "One tab is" : "\(busy) tabs are") running a program (a dev server, a build…). It stops now; start it again after resuming." }
+        text += "\n\nScrollback is not kept."
+        alert.informativeText = text
+        alert.addButton(withTitle: "Pause Workspace")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { WorkspaceStore.shared.pause(workspace) }
+        }
+    }
+
     func requestClose(_ workspace: Workspace) {
+        if let paused = workspace.paused, let window = view.window {
+            let alert = NSAlert()
+            alert.messageText = "Close paused “\(workspace.displayName)”?"
+            alert.informativeText = "Its \(paused.tabCount == 1 ? "saved tab is" : "\(paused.tabCount) saved tabs are") forgotten. Claude conversations stay saved in History."
+            alert.addButton(withTitle: "Close Workspace")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn { WorkspaceStore.shared.close(workspace) }
+            }
+            return
+        }
         guard let window = view.window, !workspace.tabs.isEmpty else {
             WorkspaceStore.shared.close(workspace)
             return
@@ -271,6 +312,7 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
             .init("Rename Workspace…", "") { [weak self] in self?.renameWorkspace(nil) },
             .init("Rename Tab…", "") { [weak self] in self?.renameTab(nil) },
             .init("Close Workspace", "⇧⌘W") { [weak self] in self?.closeWorkspace(nil) },
+            .init(store.activeWorkspace?.isPaused == true ? "Resume Workspace" : "Pause Workspace (free its memory)", "") { [weak self] in self?.togglePauseWorkspace(nil) },
             .init("Show Files", "⇧⌘E") { [weak self] in self?.showFiles(nil) },
             .init("Search Files…", "⌘P") { [weak self] in self?.searchFiles(nil) },
             .init("Find in Workspace", "⇧⌘F") { [weak self] in self?.showFind(nil) },

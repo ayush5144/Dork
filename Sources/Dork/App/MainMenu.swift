@@ -31,6 +31,7 @@ enum MainMenu {
         // Closes the focused pane first when the tab is split.
         item(file, "Close", #selector(Split.closeTab(_:)), "w")
         item(file, "Close Workspace", #selector(Split.closeWorkspace(_:)), "w", [.command, .shift])
+        item(file, "Pause or Resume Workspace", #selector(Split.togglePauseWorkspace(_:)), "")
         file.addItem(.separator())
         item(file, "Rename Tab…", #selector(Split.renameTab(_:)), "")
         item(file, "Rename Workspace…", #selector(Split.renameWorkspace(_:)), "")

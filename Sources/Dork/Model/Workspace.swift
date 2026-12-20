@@ -73,6 +73,24 @@ final class Tab {
     }
 }
 
+/// A paused workspace's tabs, saved so they can be reopened, and what pausing freed.
+struct PausedWorkspace {
+    var layouts: [WorkspaceStore.Saved.SavedPane]
+    var names: [String?]
+    var activeIndex: Int?
+    /// The name the card showed when paused (it followed the active tab's title).
+    var title: String
+    var pausedAt: Date
+    var freedMemory: UInt64
+    var tabCount: Int { layouts.count }
+    var claudeCount: Int {
+        func count(_ node: WorkspaceStore.Saved.SavedPane) -> Int {
+            (node.claude != nil ? 1 : 0) + (node.children ?? []).reduce(0) { $0 + count($1) }
+        }
+        return layouts.reduce(0) { $0 + count($1) }
+    }
+}
+
 /// A folder plus the tabs open in it.
 @MainActor
 final class Workspace {
@@ -85,10 +103,14 @@ final class Workspace {
     var folder: String
     var tabs: [Tab] = []
     var activeTabID: UUID?
+    /// Set while the workspace is paused: its tabs are saved here and their processes are closed.
+    var paused: PausedWorkspace?
+    var isPaused: Bool { paused != nil }
 
     /// What the sidebar, title bar and menus show.
     var displayName: String {
         if let customName { return customName }
+        if let paused { return paused.title }
         return activeTab.map(Self.titleForName) ?? name
     }
 
@@ -193,6 +215,8 @@ final class WorkspaceStore {
             let created = addWorkspace(openTab: false)
             return addTab(to: created, cwd: cwd, initialInput: initialInput)
         }
+        // A new tab in a paused workspace wakes it up first.
+        if workspace.isPaused { resume(workspace) }
         let directory = cwd ?? workspace.activeTab?.cwd ?? workspace.folder
         let tab = Tab(cwd: directory, initialInput: initialInput)
         tab.workspace = workspace
@@ -278,6 +302,47 @@ final class WorkspaceStore {
         let target = index + offset
         guard workspace.tabs.indices.contains(target) else { return }
         workspace.tabs.swapAt(index, target)
+        changed()
+    }
+
+    // MARK: Pausing
+
+    /// Saves the workspace's tabs (names, splits, folders, each pane's Claude session) and closes them,
+    /// so it uses no memory. The card stays, marked paused; `resume` reopens everything.
+    func pause(_ workspace: Workspace) {
+        guard !workspace.isPaused, !workspace.tabs.isEmpty else { return }
+        let freed = workspace.memoryInUse
+        workspace.paused = PausedWorkspace(
+            layouts: workspace.tabs.map { Self.savedLayout($0.tree, of: $0) },
+            names: workspace.tabs.map(\.customTitle),
+            activeIndex: workspace.tabs.firstIndex { $0.id == workspace.activeTabID },
+            title: workspace.displayName,
+            pausedAt: Date(),
+            freedMemory: freed
+        )
+        // Dropping the tabs frees their terminals, which ends the shells and what runs in them.
+        for tab in workspace.tabs { tab.paneContainer.removeFromSuperview() }
+        workspace.tabs.removeAll()
+        workspace.activeTabID = nil
+        changed()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { AgentMonitor.shared.refresh() } }
+    }
+
+    /// Reopens a paused workspace's tabs; Claude panes come back ready to resume their conversations.
+    func resume(_ workspace: Workspace) {
+        guard let paused = workspace.paused else { return }
+        workspace.paused = nil
+        for (index, layout) in paused.layouts.enumerated() {
+            let tab = Self.restoredTab(layout, folder: workspace.folder)
+            tab.customTitle = paused.names[safe: index] ?? nil
+            tab.workspace = workspace
+            wire(tab)
+            workspace.tabs.append(tab)
+        }
+        if workspace.tabs.isEmpty { workspace.tabs.append(Tab(cwd: workspace.folder)); wire(workspace.tabs[0]); workspace.tabs[0].workspace = workspace }
+        let active = paused.activeIndex.flatMap { workspace.tabs[safe: $0] } ?? workspace.tabs.first
+        workspace.activeTabID = active?.id
+        activeWorkspaceID = workspace.id
         changed()
     }
 
@@ -527,7 +592,7 @@ final class WorkspaceStore {
 
     // MARK: Saving
 
-    private struct Saved: Codable {
+    struct Saved: Codable {
         struct SavedWorkspace: Codable {
             var id: UUID
             var name: String
@@ -543,6 +608,10 @@ final class WorkspaceStore {
             /// Per tab: its panes (folders, Claude sessions, splits). Older files don't have it:
             /// those tabs reopen as one pane from `tabDirectories` and `tabClaude`.
             var tabLayouts: [SavedPane]?
+            /// Paused: the tabs above are saved, not open. When it was paused and what that freed.
+            var pausedAt: Date?
+            var pausedTitle: String?
+            var freedMemory: UInt64?
         }
         /// A pane, or a split of two (`children`) side by side or stacked.
         struct SavedPane: Codable {
@@ -575,6 +644,14 @@ final class WorkspaceStore {
                 let looksDefault = item.name == "Home" || item.name.range(of: #"^Dork( [0-9]+)?$"#, options: .regularExpression) != nil
                 if item.isCustomName ?? !looksDefault { workspace.customName = item.name }
                 workspaces.append(workspace)
+                if let pausedAt = item.pausedAt {
+                    // Paused workspaces stay paused across launches: nothing is opened.
+                    workspace.paused = PausedWorkspace(
+                        layouts: item.tabLayouts ?? item.tabDirectories.map { Saved.SavedPane(directory: $0) },
+                        names: item.tabNames ?? [], activeIndex: item.activeTabIndex,
+                        title: item.pausedTitle ?? workspace.name, pausedAt: pausedAt, freedMemory: item.freedMemory ?? 0)
+                    continue
+                }
                 for (index, directory) in item.tabDirectories.enumerated() {
                     let layout = item.tabLayouts?[safe: index]
                         ?? Saved.SavedPane(directory: directory, claude: item.tabClaude?[safe: index] ?? nil)
@@ -628,7 +705,7 @@ final class WorkspaceStore {
 
     /// The Claude session in a pane: the one the process scan found there, else (one pane only) the
     /// tab's, else what its hooks reported.
-    private static func claude(in pane: Pane, of tab: Tab) -> Saved.SavedClaude? {
+    static func claude(in pane: Pane, of tab: Tab) -> Saved.SavedClaude? {
         let sessions = AgentMonitor.shared.sessions.filter { $0.tabID == tab.id }
         if let session = sessions.first(where: { $0.paneID == pane.id })
             ?? (tab.panes.count == 1 ? sessions.first(where: { $0.paneID == nil }) : nil) {
@@ -649,6 +726,10 @@ final class WorkspaceStore {
         let config = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let isDefault = config.standardizedFileURL.path == URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude").path
         return isDefault ? nil : config.standardizedFileURL.path
+    }
+
+    private static func firstDirectory(_ node: Saved.SavedPane) -> String? {
+        node.directory ?? node.children?.lazy.compactMap(firstDirectory).first
     }
 
     private static func savedLayout(_ tree: PaneTree, of tab: Tab) -> Saved.SavedPane {
@@ -680,7 +761,15 @@ final class WorkspaceStore {
     func saveNow() {
         let saved = Saved(
             workspaces: workspaces.map { workspace in
-                Saved.SavedWorkspace(
+                if let paused = workspace.paused {
+                    return Saved.SavedWorkspace(
+                        id: workspace.id, name: workspace.customName ?? workspace.name, folder: workspace.folder,
+                        tabDirectories: paused.layouts.map { Self.firstDirectory($0) ?? workspace.folder },
+                        activeTabIndex: paused.activeIndex, tabClaude: nil, tabNames: paused.names,
+                        isCustomName: workspace.customName != nil, tabLayouts: paused.layouts,
+                        pausedAt: paused.pausedAt, pausedTitle: paused.title, freedMemory: paused.freedMemory)
+                }
+                return Saved.SavedWorkspace(
                     id: workspace.id,
                     name: workspace.customName ?? workspace.name,
                     folder: workspace.folder,

@@ -81,6 +81,8 @@ final class AgentMonitor: NSObject {
 
     /// Ports each Dork tab's programs are listening on (dev servers), sorted.
     private(set) var portsByTab: [UUID: [Int]] = [:]
+    /// Memory of everything running in each Dork tab's terminals (shells, servers, Claude).
+    private(set) var memoryByTab: [UUID: UInt64] = [:]
     /// Git branch and changes for each workspace's current folder.
     private(set) var gitByDirectory: [String: GitInfo] = [:]
     /// The whole Mac's memory, updated with every scan.
@@ -101,6 +103,7 @@ final class AgentMonitor: NSObject {
                     let monitor = AgentMonitor.shared
                     monitor.sessions = result.sessions
                     monitor.portsByTab = result.portsByTab
+                    monitor.memoryByTab = result.memoryByTab
                     monitor.gitByDirectory = result.git
                     monitor.systemMemory = result.system
                     if breakdown { monitor.apps = result.apps }
@@ -258,6 +261,7 @@ final class AgentScanner: @unchecked Sendable {
     struct Result: Sendable {
         let sessions: [AgentSession]
         let portsByTab: [UUID: [Int]]
+        let memoryByTab: [UUID: UInt64]
         let git: [String: GitInfo]
         let system: SystemMemory.Snapshot
         let apps: [SystemMemory.AppUsage]
@@ -277,8 +281,10 @@ final class AgentScanner: @unchecked Sendable {
         var git: [String: GitInfo] = [:]
         for directory in directories { git[directory] = GitInfo.read(for: directory) }
 
+        let tabUsage = ports(records: records)
         return Result(sessions: sessions(records: records, children: children),
-                      portsByTab: ports(records: records),
+                      portsByTab: tabUsage.ports,
+                      memoryByTab: tabUsage.memory,
                       git: git,
                       system: SystemMemory.snapshot(),
                       apps: appBreakdown ? SystemMemory.apps(from: records) : [])
@@ -287,8 +293,9 @@ final class AgentScanner: @unchecked Sendable {
     /// Listening ports of processes running in Dork tabs, grouped by tab. Dork's direct children are
     /// root-owned `login` processes that this scan can't see, so a process's tab comes from its own
     /// DORK_TAB_ID (read once per process). Only processes attached to a terminal are checked.
-    private func ports(records: [ProcessScanner.Record]) -> [UUID: [Int]] {
+    private func ports(records: [ProcessScanner.Record]) -> (ports: [UUID: [Int]], memory: [UUID: UInt64]) {
         var result: [UUID: Set<Int>] = [:]
+        var memory: [UUID: UInt64] = [:]
         for record in records where record.tty != -1 {
             let key = Key(pid: record.pid, start: record.startTime)
             let tab: UUID?
@@ -299,10 +306,11 @@ final class AgentScanner: @unchecked Sendable {
                 tabOf[key] = tab
             }
             guard let tab else { continue }
+            memory[tab, default: 0] += ProcessScanner.usage(of: record.pid)?.footprint ?? 0
             let ports = ProcessScanner.listeningPorts(of: record.pid)
             if !ports.isEmpty { result[tab, default: []].formUnion(ports) }
         }
-        return result.mapValues { $0.sorted() }
+        return (result.mapValues { $0.sorted() }, memory)
     }
 
     private func sessions(records: [ProcessScanner.Record], children: [pid_t: [ProcessScanner.Record]]) -> [AgentSession] {

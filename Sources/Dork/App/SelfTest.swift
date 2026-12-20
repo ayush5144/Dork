@@ -19,6 +19,8 @@ import GhosttyKit
 /// - workspacedrag: dragging a workspace card reorders it live; it can't be dragged out of the list.
 /// - quitapps: which All apps rows can be quit (not macOS, Dork, or loose programs) and that Quit /
 ///   Force Quit end a stand-in app's processes. No real app is touched.
+/// - pause: pausing a workspace (asks first) ends its processes and keeps its tabs, splits, names and
+///   Claude sessions; it survives a save; resuming reopens them; a paused workspace asks before closing.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
@@ -43,6 +45,7 @@ enum SelfTest {
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
         if arguments[index + 1] == "workspacedrag" { workspaceDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "quitapps" { quitApps(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "pause" { pauseWorkspace(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
@@ -650,6 +653,79 @@ enum SelfTest {
                     }
                 }
             }
+        }
+    }
+
+    private static func pauseWorkspace(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        func split() -> MainSplitViewController? {
+            NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
+        }
+        func sheet() -> NSWindow? { NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.attachedSheet }
+        func answer(_ code: NSApplication.ModalResponse) {
+            if let sheet = sheet(), let window = sheet.sheetParent { window.endSheet(sheet, returnCode: code) }
+        }
+        func sleepers() -> Int {
+            ProcessScanner.userProcesses().filter { ProcessScanner.arguments(of: $0.pid)?.arguments == ["sleep", "4242"] }.count
+        }
+        var workspace: Workspace?
+        at(1.5) {
+            guard let w = store.activeWorkspace, let first = w.tabs.first else { return }
+            workspace = w
+            store.rename(w, to: "Project")
+            store.rename(first, to: "server")
+            first.surface.performBinding("text:sleep 4242\\r")
+            guard let second = store.addTab(to: w, cwd: "/tmp") else { return }
+            store.rename(second, to: "claude split")
+            let right = store.split(second, sideBySide: false)
+            store.handleHook(ClaudeHooks.Event(event: "SessionStart", tab: second.id.uuidString, pane: right.id.uuidString,
+                                               session: "pause-session", transcript: nil, activity: nil, message: nil))
+        }
+        at(5.0) {
+            guard let w = workspace else { return }
+            check("setup", sleepers() == 1 && w.tabs.count == 2, "sleep running: \(sleepers()), tabs: \(w.tabs.count)")
+            split()?.togglePauseWorkspace(nil)
+            let asked = sheet() != nil
+            answer(.alertFirstButtonReturn)
+            check("pause asks, then pauses", asked && w.isPaused && w.tabs.isEmpty && w.displayName == "Project",
+                  "asked: \(asked), paused: \(w.isPaused), open tabs: \(w.tabs.count), name: \(w.displayName)")
+            check("saved what's needed", w.paused?.tabCount == 2 && w.paused?.claudeCount == 1 && w.paused?.names == ["server", "claude split"],
+                  "tabs \(w.paused?.tabCount ?? 0), Claude \(w.paused?.claudeCount ?? 0), names \(w.paused?.names.map { $0 ?? "-" } ?? [])")
+            store.saveNow()
+        }
+        at(7.0) {
+            guard let w = workspace else { return }
+            check("its processes ended", sleepers() == 0, "sleep still running: \(sleepers())")
+            let saved = (try? String(contentsOf: TerminalConfigFile.directory.appendingPathComponent("workspaces.json"), encoding: .utf8)) ?? ""
+            check("paused state is saved", saved.contains("pausedAt") && saved.contains("pause-session"), saved.contains("pausedAt") ? "pausedAt saved" : "missing")
+            split()?.togglePauseWorkspace(nil)
+            let tabs = w.tabs
+            var stacked = false
+            if case .split(_, let side, _, _, _)? = tabs.last?.tree { stacked = !side }
+            check("resume reopens tabs, names and splits", !w.isPaused && tabs.map(\.displayTitle) == ["server", "claude split"] && stacked,
+                  "paused: \(w.isPaused), tabs: \(tabs.map(\.displayTitle)), split below: \(stacked)")
+            let resume = tabs.last?.panes.last?.pendingInput ?? ""
+            check("Claude ready to continue in its pane", resume.contains("claude --resume pause-session"), resume.isEmpty ? "nothing typed" : resume)
+            for pane in tabs.flatMap(\.panes) { pane.pendingInput = nil }
+            // Pause again, then close: a paused workspace asks before its saved tabs are forgotten.
+            store.pause(w)
+            store.addWorkspace(name: "Other")
+            split()?.requestClose(w)
+            let asked = sheet() != nil
+            answer(.alertSecondButtonReturn)
+            check("closing a paused workspace asks", asked && store.workspaces.contains { $0 === w }, "asked: \(asked)")
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
         }
     }
 

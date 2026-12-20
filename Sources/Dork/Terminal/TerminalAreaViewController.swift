@@ -113,6 +113,14 @@ final class TerminalAreaViewController: NSViewController {
         emptyMessage.stringValue = noWorkspaces ? "No workspaces" : "No tabs in this workspace"
         emptyHint.stringValue = noWorkspaces ? "Press ⌘N for a new workspace" : "Press ⌘T to open a new tab"
         emptyButton?.title = noWorkspaces ? "New Workspace" : "New Tab"
+        if let workspace = store.activeWorkspace, let paused = workspace.paused {
+            emptyMessage.stringValue = "“\(workspace.displayName)” is paused"
+            var hint = "\(paused.tabCount == 1 ? "1 tab" : "\(paused.tabCount) tabs") saved"
+            if paused.claudeCount > 0 { hint += " · \(paused.claudeCount == 1 ? "1 Claude conversation" : "\(paused.claudeCount) Claude conversations") to continue" }
+            if paused.freedMemory > 0 { hint += " · freed \(Format.memory(paused.freedMemory))" }
+            emptyHint.stringValue = hint
+            emptyButton?.title = "Resume Workspace"
+        }
         if active?.id != shownTabID || active?.surface !== searchedSurface {
             // Search belongs to one terminal: switching tabs or panes ends it.
             if !searchBar.isHidden { searchedSurface?.performBinding("end_search") }
@@ -191,7 +199,14 @@ final class TerminalAreaViewController: NSViewController {
     }
 
     /// New Tab, or New Workspace when there are none (addTab creates one).
-    @objc private func newTab() { WorkspaceStore.shared.addTab() }
+    @objc private func newTab() {
+        // In a paused workspace the button resumes it; addTab would too, but would also add a tab.
+        if let workspace = WorkspaceStore.shared.activeWorkspace, workspace.isPaused {
+            WorkspaceStore.shared.resume(workspace)
+        } else {
+            WorkspaceStore.shared.addTab()
+        }
+    }
 
     /// Names a tab. Leaving the name empty goes back to the title the shell sets.
     func rename(_ tab: Tab) {

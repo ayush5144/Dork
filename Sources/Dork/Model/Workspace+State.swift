@@ -36,5 +36,9 @@ extension Workspace {
     }
 
     var agentMemory: UInt64 { tabs.compactMap(\.agentSession).reduce(0) { $0 + $1.memory } }
+    /// Everything running in its tabs (shells, servers, Claude), or at least Claude's memory.
+    var memoryInUse: UInt64 {
+        max(tabs.reduce(0) { $0 + (AgentMonitor.shared.memoryByTab[$1.id] ?? 0) }, agentMemory)
+    }
     var staleCount: Int { tabs.filter { $0.agentState == .stale }.count }
 }

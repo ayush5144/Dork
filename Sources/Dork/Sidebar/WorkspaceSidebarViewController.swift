@@ -176,6 +176,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Reveal in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        if clickedWorkspace?.isPaused == true {
+            menu.addItem(withTitle: "Resume Workspace", action: #selector(pauseClicked), keyEquivalent: "").target = self
+        } else if clickedWorkspace?.tabs.isEmpty == false {
+            menu.addItem(withTitle: "Pause Workspace (free its memory)…", action: #selector(pauseClicked), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Close Workspace", action: #selector(closeClicked), keyEquivalent: "").target = self
     }
 
@@ -197,6 +202,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     @objc private func closeClicked() {
         guard let workspace = clickedWorkspace else { return }
         (parent as? MainSplitViewController)?.requestClose(workspace)
+    }
+
+    @objc private func pauseClicked() {
+        guard let workspace = clickedWorkspace else { return }
+        if workspace.isPaused { WorkspaceStore.shared.resume(workspace) } else { (parent as? MainSplitViewController)?.requestPause(workspace) }
     }
 }
 
@@ -363,6 +373,8 @@ final class WorkspaceRowView: NSTableCellView {
         let (statusText, statusColor) = Self.status(for: workspace, state: state)
         status.stringValue = statusText
         status.textColor = statusColor
+        dot.hollow = workspace.isPaused
+        alphaValue = workspace.isPaused ? 0.72 : 1
 
         // Where the workspace is now: its active tab's folder, with the git branch when it is a repository.
         let directory = workspace.activeTab?.cwd ?? workspace.folder
@@ -370,7 +382,9 @@ final class WorkspaceRowView: NSTableCellView {
         location.stringValue = [branch, Format.path(directory)].compactMap { $0 }.joined(separator: " · ")
         location.toolTip = directory
 
-        var parts = [workspace.tabs.count == 1 ? "1 tab" : "\(workspace.tabs.count) tabs"]
+        let tabCount = workspace.paused?.tabCount ?? workspace.tabs.count
+        var parts = [tabCount == 1 ? "1 tab" : "\(tabCount) tabs"]
+        if let paused = workspace.paused, paused.freedMemory > 0 { parts.append("freed \(Format.memory(paused.freedMemory))") }
         let memory = workspace.agentMemory
         if memory > 0 { parts.append(Format.memory(memory)) }
         let stale = workspace.staleCount
@@ -402,6 +416,9 @@ final class WorkspaceRowView: NSTableCellView {
 
     /// One plain sentence about what is happening in the workspace.
     private static func status(for workspace: Workspace, state: AgentState) -> (String, NSColor) {
+        if let paused = workspace.paused {
+            return ("Paused \(Format.date(paused.pausedAt))", Theme.muted)
+        }
         let activity = workspace.claudeActivity
         switch state {
         case .needsYou: return (activity ?? "Claude is waiting for your input", Theme.needsYou)
