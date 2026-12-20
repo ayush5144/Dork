@@ -14,7 +14,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     // footer with the workspace options (left) and the chevron that folds the bars (right).
     private static let memoryHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
     private static let localHeight: CGFloat = 34
-    private static let footerHeight: CGFloat = 26
+    private static let footerHeight: CGFloat = 32
     private static var meterHeight: CGFloat {
         localHeight + footerHeight + (Settings.memoryBarsCollapsed ? 0 : memoryHeight)
     }
@@ -92,11 +92,11 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             meter.trailingAnchor.constraint(equalTo: frost.trailingAnchor),
             meter.topAnchor.constraint(equalTo: localEntry.bottomAnchor, constant: 2),
             barsHeight,
-            optionsButton.leadingAnchor.constraint(equalTo: frost.leadingAnchor, constant: 12),
-            optionsButton.bottomAnchor.constraint(equalTo: frost.bottomAnchor, constant: -5),
+            optionsButton.leadingAnchor.constraint(equalTo: frost.leadingAnchor, constant: 18),
+            optionsButton.bottomAnchor.constraint(equalTo: frost.bottomAnchor, constant: -9),
             optionsButton.widthAnchor.constraint(equalToConstant: 20),
             optionsButton.heightAnchor.constraint(equalToConstant: 18),
-            foldButton.trailingAnchor.constraint(equalTo: frost.trailingAnchor, constant: -12),
+            foldButton.trailingAnchor.constraint(equalTo: frost.trailingAnchor, constant: -18),
             foldButton.centerYAnchor.constraint(equalTo: optionsButton.centerYAnchor),
             foldButton.widthAnchor.constraint(equalToConstant: 20),
             foldButton.heightAnchor.constraint(equalToConstant: 18),

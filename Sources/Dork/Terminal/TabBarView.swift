@@ -33,6 +33,12 @@ final class TabBarView: NSView {
     private let strip = FlippedView()
     private let newTabButton = Theme.iconButton("plus", tooltip: "New Tab (⌘T)", action: #selector(newTabClicked), target: nil)
     private let divider = FilledView(Theme.border)
+    /// Split Right / Split Down at the bar's right end (the same as ⌘D / ⇧⌘D).
+    private let splitRightButton = Theme.iconButton("rectangle.split.2x1", tooltip: "Split Right (⌘D)",
+                                                    action: #selector(MainSplitViewController.splitRight(_:)), target: nil)
+    private let splitDownButton = Theme.iconButton("rectangle.split.1x2", tooltip: "Split Down (⇧⌘D)",
+                                                   action: #selector(MainSplitViewController.splitDown(_:)), target: nil)
+    private static let splitButtonsWidth: CGFloat = 2 * 28 + 10
     /// Edge fades that appear when tabs are scrolled out of view on that side.
     private let leftFade = FadeView(color: Theme.panel, direction: .left)
     private let rightFade = FadeView(color: Theme.panel, direction: .right)
@@ -53,6 +59,8 @@ final class TabBarView: NSView {
         addSubview(scroll)
         addSubview(leftFade)
         addSubview(rightFade)
+        addSubview(splitRightButton)
+        addSubview(splitDownButton)
         addSubview(newTabButton)
         addSubview(divider)
     }
@@ -89,7 +97,7 @@ final class TabBarView: NSView {
     override func layout() {
         super.layout()
         let height = bounds.height - 1
-        let room = max(0, bounds.width - Self.buttonWidth)
+        let room = max(0, bounds.width - Self.buttonWidth - Self.splitButtonsWidth)
         let count = CGFloat(max(items.count, 1))
         let width = min(preferredTabWidth, max(Self.minWidth, floor(room / count)))
         tabWidth = width
@@ -103,6 +111,8 @@ final class TabBarView: NSView {
         scroll.frame = NSRect(x: 0, y: 1, width: visible, height: height)
         newTabButton.frame = NSRect(x: visible, y: 1, width: Self.buttonWidth, height: height)
         divider.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
+        splitDownButton.frame = NSRect(x: bounds.width - 8 - 28, y: 1, width: 28, height: height)
+        splitRightButton.frame = NSRect(x: splitDownButton.frame.minX - 28, y: 1, width: 28, height: height)
         leftFade.frame = NSRect(x: 0, y: 1, width: 36, height: height)
         rightFade.frame = NSRect(x: visible - 36, y: 1, width: 36, height: height)
         updateFades()
@@ -372,7 +382,7 @@ final class TabItemView: NSView {
     }
 
     private func updateAppearance() {
-        layer?.backgroundColor = (isActive ? Theme.panelRaised : (isHovered ? Theme.panelRaised.withAlphaComponent(0.5) : Theme.panel)).cgColor
+        layer?.backgroundColor = Theme.panel.cgColor
         title.textColor = isActive || isHovered ? Theme.text : Theme.muted
         closeButton.alphaValue = isActive || isHovered ? 1 : 0
         needsDisplay = true
@@ -380,12 +390,31 @@ final class TabItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        // Right separator, and an accent line along the top of the active tab.
-        Theme.border.setFill()
-        NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+        // The active (or hovered) tab is a shape with slightly rounded top corners, the active one with
+        // an accent line along its top; other tabs are separated by short lines.
+        let shape = NSRect(x: 2, y: 0, width: bounds.width - 4, height: bounds.height - 3)
+        let radius: CGFloat = 7
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: shape.minX, y: shape.minY))
+        path.line(to: NSPoint(x: shape.minX, y: shape.maxY - radius))
+        path.appendArc(withCenter: NSPoint(x: shape.minX + radius, y: shape.maxY - radius), radius: radius, startAngle: 180, endAngle: 90, clockwise: true)
+        path.line(to: NSPoint(x: shape.maxX - radius, y: shape.maxY))
+        path.appendArc(withCenter: NSPoint(x: shape.maxX - radius, y: shape.maxY - radius), radius: radius, startAngle: 90, endAngle: 0, clockwise: true)
+        path.line(to: NSPoint(x: shape.maxX, y: shape.minY))
+        path.close()
+        if isActive || isHovered {
+            (isActive ? Theme.panelRaised : Theme.panelRaised.withAlphaComponent(0.5)).setFill()
+            path.fill()
+        }
         if isActive {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
             Theme.accent.setFill()
-            NSRect(x: 0, y: bounds.height - 2, width: bounds.width - 1, height: 2).fill()
+            NSRect(x: shape.minX, y: shape.maxY - 2, width: shape.width, height: 2).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        } else if !isHovered {
+            Theme.border.setFill()
+            NSRect(x: bounds.maxX - 1, y: 9, width: 1, height: max(0, bounds.height - 18)).fill()
         }
     }
 
