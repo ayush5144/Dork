@@ -18,6 +18,9 @@ enum MainMenu {
         app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Dork", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let pauseQuit = app.addItem(withTitle: "Pause All Workspaces and Quit", action: #selector(AppDelegate.pauseAllAndQuit(_:)), keyEquivalent: "q")
+        pauseQuit.keyEquivalentModifierMask = [.command, .option]
+        pauseQuit.target = appDelegate
 
         let file = submenu(in: bar, title: "File")
         item(file, "New Tab", #selector(Split.newTab(_:)), "t")

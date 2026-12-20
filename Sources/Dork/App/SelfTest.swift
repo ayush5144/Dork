@@ -716,6 +716,13 @@ enum SelfTest {
             let resume = tabs.last?.panes.last?.pendingInput ?? ""
             check("Claude ready to continue in its pane", resume.contains("claude --resume pause-session"), resume.isEmpty ? "nothing typed" : resume)
             for pane in tabs.flatMap(\.panes) { pane.pendingInput = nil }
+            // Pause All and Quit's core: every workspace pauses, nothing is left open to ask about.
+            let other = store.addWorkspace(name: "Second")
+            store.addTab(to: other, cwd: "/tmp")
+            for workspace in store.workspaces where !workspace.isPaused && !workspace.tabs.isEmpty { store.pause(workspace) }
+            check("pause all leaves nothing running", store.allTabs.isEmpty && store.workspaces.allSatisfy(\.isPaused),
+                  "open tabs \(store.allTabs.count), paused \(store.workspaces.filter(\.isPaused).count) of \(store.workspaces.count)")
+            store.resume(w)
             // Pause again, then close: a paused workspace asks before its saved tabs are forgotten.
             store.pause(w)
             store.addWorkspace(name: "Other")

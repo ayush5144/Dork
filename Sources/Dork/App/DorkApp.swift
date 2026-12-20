@@ -91,6 +91,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the window keeps Dork and its sessions running; only ⌘Q quits.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// ⌥⌘Q: pauses every workspace (tabs, splits and Claude sessions saved, processes closed), saves and
+    /// quits without asking about running processes. Next launch every workspace is there, paused: resume
+    /// the ones you need.
+    @objc func pauseAllAndQuit(_ sender: Any?) {
+        let store = WorkspaceStore.shared
+        for workspace in store.workspaces where !workspace.isPaused && !workspace.tabs.isEmpty { store.pause(workspace) }
+        store.saveNow()
+        NSApp.terminate(nil)
+    }
+
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil { settingsWindow = SettingsWindowController() }
         settingsWindow?.showWindow(nil)
