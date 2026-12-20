@@ -10,11 +10,21 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     private let frost = NSVisualEffectView()
     /// Soft fade above the meter while there are more workspaces below.
     private let fade = FadeView(color: Theme.panel, direction: .up)
+    // The frosted area at the bottom, top to bottom: the Local entry, the memory bars (foldable), and a
+    // footer with the workspace options (left) and the chevron that folds the bars (right).
     private static let memoryHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
-    /// The Local entry (servers, databases, Docker) sits above the memory bars, in the same frosted area.
     private static let localHeight: CGFloat = 34
-    private static let meterHeight: CGFloat = memoryHeight + localHeight
+    private static let footerHeight: CGFloat = 26
+    private static var meterHeight: CGFloat {
+        localHeight + footerHeight + (Settings.memoryBarsCollapsed ? 0 : memoryHeight)
+    }
     private let localEntry = LocalEntryView()
+    private lazy var optionsButton = Theme.iconButton("pause.circle", tooltip: "Workspace options: pause all, resume all, new workspace…",
+                                                      action: #selector(optionsClicked(_:)), target: self)
+    private lazy var foldButton = Theme.iconButton("chevron.down", tooltip: "Hide Mac memory and Claude sessions",
+                                                   action: #selector(toggleMemoryBars), target: self)
+    private var frostHeight: NSLayoutConstraint?
+    private var memoryBarsHeight: NSLayoutConstraint?
     private var isUpdatingSelection = false
 
     override func loadView() {
@@ -64,10 +74,15 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         let tint = FilledView(Theme.panel.withAlphaComponent(0.82))
         frost.addSubview(tint)
         tint.pin(to: frost)
-        frost.addSubview(meter)
-        frost.addSubview(localEntry)
-        meter.translatesAutoresizingMaskIntoConstraints = false
-        localEntry.translatesAutoresizingMaskIntoConstraints = false
+        for view in [meter, localEntry, optionsButton, foldButton] as [NSView] {
+            frost.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        let barsHeight = meter.heightAnchor.constraint(equalToConstant: Settings.memoryBarsCollapsed ? 0 : Self.memoryHeight)
+        memoryBarsHeight = barsHeight
+        meter.isHidden = Settings.memoryBarsCollapsed
+        meter.wantsLayer = true
+        meter.layer?.masksToBounds = true
         NSLayoutConstraint.activate([
             localEntry.topAnchor.constraint(equalTo: frost.topAnchor, constant: 4),
             localEntry.leadingAnchor.constraint(equalTo: frost.leadingAnchor, constant: 8),
@@ -75,16 +90,24 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             localEntry.heightAnchor.constraint(equalToConstant: Self.localHeight - 6),
             meter.leadingAnchor.constraint(equalTo: frost.leadingAnchor),
             meter.trailingAnchor.constraint(equalTo: frost.trailingAnchor),
-            meter.bottomAnchor.constraint(equalTo: frost.bottomAnchor),
-            meter.heightAnchor.constraint(equalToConstant: Self.memoryHeight),
+            meter.topAnchor.constraint(equalTo: localEntry.bottomAnchor, constant: 2),
+            barsHeight,
+            optionsButton.leadingAnchor.constraint(equalTo: frost.leadingAnchor, constant: 12),
+            optionsButton.bottomAnchor.constraint(equalTo: frost.bottomAnchor, constant: -5),
+            optionsButton.widthAnchor.constraint(equalToConstant: 20),
+            optionsButton.heightAnchor.constraint(equalToConstant: 18),
+            foldButton.trailingAnchor.constraint(equalTo: frost.trailingAnchor, constant: -12),
+            foldButton.centerYAnchor.constraint(equalTo: optionsButton.centerYAnchor),
+            foldButton.widthAnchor.constraint(equalToConstant: 20),
+            foldButton.heightAnchor.constraint(equalToConstant: 18),
         ])
+        updateFoldButton()
 
         meter.onClickSystem = { NSApp.sendAction(#selector(MainSplitViewController.showAllApps(_:)), to: nil, from: nil) }
         meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
         let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
-        let headerMore = Theme.iconButton("ellipsis", tooltip: "Workspace options: pause all, resume all…", action: #selector(headerMoreClicked(_:)), target: self)
-        for view in [header, headerMore, scroll, fade, frost] as [NSView] {
+        for view in [header, scroll, fade, frost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -92,10 +115,6 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             // "WORKSPACES" heads the list; New Workspace is the + in the title bar.
             header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            headerMore.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            headerMore.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            headerMore.widthAnchor.constraint(equalToConstant: 22),
-            headerMore.heightAnchor.constraint(equalToConstant: 18),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
@@ -103,12 +122,15 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
             frost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             frost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             frost.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            frost.heightAnchor.constraint(equalToConstant: Self.meterHeight),
+
             fade.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             fade.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             fade.bottomAnchor.constraint(equalTo: frost.topAnchor),
             fade.heightAnchor.constraint(equalToConstant: 28),
         ])
+        let height = frost.heightAnchor.constraint(equalToConstant: Self.meterHeight)
+        height.isActive = true
+        frostHeight = height
         view = root
 
         let center = NotificationCenter.default
@@ -245,7 +267,44 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
     }
 
-    @objc private func headerMoreClicked(_ sender: NSButton) { popUp(sidebarMenuItems(), under: sender) }
+    /// The bottom-left button: options for all workspaces, opening upwards.
+    @objc private func optionsClicked(_ sender: NSButton) {
+        let menu = NSMenu()
+        for item in sidebarMenuItems() { menu.addItem(item) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: sender)
+    }
+
+    /// The chevron: fold the Mac memory and Claude sessions bars away, or bring them back (remembered).
+    @objc func toggleMemoryBars() {
+        Settings.memoryBarsCollapsed.toggle()
+        let collapsed = Settings.memoryBarsCollapsed
+        if !collapsed { meter.isHidden = false }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.allowsImplicitAnimation = true
+            memoryBarsHeight?.constant = collapsed ? 0 : Self.memoryHeight
+            frostHeight?.constant = Self.meterHeight
+            view.layoutSubtreeIfNeeded()
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if Settings.memoryBarsCollapsed { self?.meter.isHidden = true } }
+        })
+        scroll.contentInsets.bottom = Self.meterHeight + 6
+        scroll.scrollerInsets.bottom = Self.meterHeight
+        updateFoldButton()
+        updateFade()
+    }
+
+    private func updateFoldButton() {
+        let collapsed = Settings.memoryBarsCollapsed
+        foldButton.image = NSImage(systemSymbolName: collapsed ? "chevron.up" : "chevron.down",
+                                   accessibilityDescription: collapsed ? "Show memory" : "Hide memory")
+        foldButton.toolTip = collapsed ? "Show Mac memory and Claude sessions" : "Hide Mac memory and Claude sessions"
+    }
+
+    #if DEBUG
+    var testMemoryBarsVisible: Bool { !meter.isHidden && (memoryBarsHeight?.constant ?? 0) > 0 }
+    var testBottomAreaHeight: CGFloat { frostHeight?.constant ?? 0 }
+    #endif
 
     @objc private func renameClicked() {
         guard let workspace = clickedWorkspace ?? WorkspaceStore.shared.activeWorkspace else { return }

@@ -598,6 +598,20 @@ enum SelfTest {
                 NSApp.postEvent(mouse(.leftMouseUp, top), atStart: false)
                 table.mouseDown(with: mouse(.leftMouseDown, location(row: 3)))
                 check("drag past the top lands first", names() == "D B C A", names())
+                // The chevron folds the memory bars away and back; open by default; remembered.
+                let sidebar = (window.contentViewController as? MainSplitViewController)?.children.compactMap { $0 as? WorkspaceSidebarViewController }.first
+                if let sidebar {
+                    Settings.memoryBarsCollapsed = false
+                    let openHeight = sidebar.testBottomAreaHeight
+                    check("memory bars open by default", sidebar.testMemoryBarsVisible, "visible: \(sidebar.testMemoryBarsVisible)")
+                    sidebar.toggleMemoryBars()
+                    let foldedHeight = sidebar.testBottomAreaHeight
+                    check("chevron folds them away", Settings.memoryBarsCollapsed && foldedHeight < openHeight,
+                          "remembered: \(Settings.memoryBarsCollapsed), bottom area \(Int(openHeight)) → \(Int(foldedHeight)) pt")
+                    sidebar.toggleMemoryBars()
+                    check("…and brings them back", !Settings.memoryBarsCollapsed && sidebar.testMemoryBarsVisible && sidebar.testBottomAreaHeight == openHeight,
+                          "visible: \(sidebar.testMemoryBarsVisible), height \(Int(sidebar.testBottomAreaHeight)) pt")
+                }
                 lines.append(failed ? "FAIL" : "PASS")
                 try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
                 exit(failed ? 1 : 0)

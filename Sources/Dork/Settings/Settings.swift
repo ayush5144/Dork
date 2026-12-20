@@ -111,6 +111,12 @@ enum Settings {
     }
 
     /// Files search: off = only the folder itself, on = every folder inside it too.
+    /// The sidebar's Mac memory and Claude sessions bars are folded away (open by default).
+    static var memoryBarsCollapsed: Bool {
+        get { UserDefaults.standard.bool(forKey: "memoryBarsCollapsed") }
+        set { UserDefaults.standard.set(newValue, forKey: "memoryBarsCollapsed") }
+    }
+
     static var deepFileSearch: Bool {
         get { UserDefaults.standard.bool(forKey: Key.deepFileSearch) }
         set { UserDefaults.standard.set(newValue, forKey: Key.deepFileSearch) }
