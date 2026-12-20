@@ -16,6 +16,7 @@ import GhosttyKit
 ///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
 /// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
 ///   sort) selects that segment, with the right panel opened from its title-bar button.
+/// - workspacedrag: dragging a workspace card reorders it live; it can't be dragged out of the list.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
@@ -38,6 +39,7 @@ enum SelfTest {
         if arguments[index + 1] == "git" { git(output: arguments[index + 2]); return }
         if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "workspacedrag" { workspaceDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
@@ -534,6 +536,62 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0)
+        }
+    }
+
+    private static func workspaceDrag(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func names() -> String { store.workspaces.map(\.displayName).joined(separator: " ") }
+        func table(in view: NSView) -> ReorderingTableView? {
+            (view as? ReorderingTableView) ?? view.subviews.lazy.compactMap(table(in:)).first
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                store.rename(store.workspaces[0], to: "A")
+                for name in ["B", "C", "D"] { store.addWorkspace(name: name) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                guard let window = NSApp.windows.first(where: { $0.contentViewController is MainSplitViewController }),
+                      let table = window.contentView.flatMap(table(in:)) else { check("setup", false, "no sidebar"); return }
+                @MainActor func location(row: Int, dx: CGFloat = 0) -> NSPoint {
+                    let rect = table.rect(ofRow: row)
+                    return table.convert(NSPoint(x: rect.midX + dx, y: rect.midY), to: nil)
+                }
+                let windowNumber = window.windowNumber
+                func mouse(_ type: NSEvent.EventType, _ at: NSPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                // Drag "A" (row 0) down past C, swinging far to the right (out of the sidebar) on the way.
+                let target = location(row: 2)
+                let path = [location(row: 0, dx: 0), location(row: 1, dx: 400), location(row: 2, dx: 900), target]
+                for point in path { NSApp.postEvent(mouse(.leftMouseDragged, NSPoint(x: point.x, y: point.y)), atStart: false) }
+                NSApp.postEvent(mouse(.leftMouseUp, target), atStart: false)
+                table.mouseDown(with: mouse(.leftMouseDown, location(row: 0)))
+                check("drag down two rows (sideways ignored)", names() == "B C A D", names())
+                // A click without moving just selects.
+                NSApp.postEvent(mouse(.leftMouseUp, location(row: 3)), atStart: false)
+                table.mouseDown(with: mouse(.leftMouseDown, location(row: 3)))
+                check("click selects", store.activeWorkspace?.displayName == "D" && names() == "B C A D",
+                      "active \(store.activeWorkspace?.displayName ?? "none"), order \(names())")
+                // Dragging up beyond the top lands at the top.
+                let top = table.convert(NSPoint(x: table.bounds.midX, y: -200), to: nil)
+                NSApp.postEvent(mouse(.leftMouseDragged, top), atStart: false)
+                NSApp.postEvent(mouse(.leftMouseUp, top), atStart: false)
+                table.mouseDown(with: mouse(.leftMouseDown, location(row: 3)))
+                check("drag past the top lands first", names() == "D B C A", names())
+                lines.append(failed ? "FAIL" : "PASS")
+                try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                exit(failed ? 1 : 0)
+            }
         }
     }
 

@@ -3,7 +3,7 @@ import AppKit
 /// Left sidebar: workspaces, and a memory meter for all Claude sessions.
 @MainActor
 final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
-    private let table = NSTableView()
+    private let table = ReorderingTableView()
     private let meter = MemoryMeterView()
     private let scroll = NSScrollView()
     /// Frosted glass under the memory meter: the workspace list scrolls beneath it, blurred.
@@ -12,7 +12,6 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     private let fade = FadeView(color: Theme.panel, direction: .up)
     private static let meterHeight: CGFloat = MemoryMeterView.rowHeight * 2 + 4
     private var isUpdatingSelection = false
-    private static let dragType = NSPasteboard.PasteboardType("dev.dork.workspace-row")
 
     override func loadView() {
         let root = FilledView(Theme.panel)
@@ -32,10 +31,13 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(renameClicked)
-        // Drag a card up or down to reorder workspaces.
-        table.registerForDraggedTypes([Self.dragType])
-        table.setDraggingSourceOperationMask(.move, forLocal: true)
-        table.draggingDestinationFeedbackStyle = .gap
+        // Drag a card up or down to reorder workspaces: it moves through the list as you drag and
+        // never leaves the sidebar (ReorderingTableView).
+        table.onMove = { from, to in WorkspaceStore.shared.moveWorkspace(from: from, to: to) }
+        table.onClick = { row in
+            let workspaces = WorkspaceStore.shared.workspaces
+            if workspaces.indices.contains(row) { WorkspaceStore.shared.select(workspaces[row]) }
+        }
         let menu = NSMenu()
         menu.delegate = self
         table.menu = menu
@@ -149,28 +151,6 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         return view
     }
 
-    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        let item = NSPasteboardItem()
-        item.setString(String(row), forType: Self.dragType)
-        return item
-    }
-
-    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
-                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-        guard info.draggingSource as? NSTableView === table else { return [] }
-        if dropOperation == .on { tableView.setDropRow(row, dropOperation: .above) }
-        return .move
-    }
-
-    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
-                   dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let text = info.draggingPasteboard.string(forType: Self.dragType), let from = Int(text) else { return false }
-        let to = row > from ? row - 1 : row
-        guard to != from else { return false }
-        WorkspaceStore.shared.moveWorkspace(from: from, to: to)
-        return true
-    }
-
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         let workspaces = WorkspaceStore.shared.workspaces
         if workspaces.indices.contains(row) { WorkspaceStore.shared.select(workspaces[row]) }
@@ -228,6 +208,73 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
 ///       2 tabs · 450 MB · 1 stale
 ///       :3000  :5173
 @MainActor
+/// A table whose rows are reordered by dragging them up and down inside it, without the system
+/// drag (which lets a picked-up row float anywhere on screen). The row moves through the list live
+/// as the pointer crosses other rows; the list scrolls when the pointer reaches its top or bottom.
+/// A click without movement selects; a double-click runs `doubleAction`.
+final class ReorderingTableView: NSTableView {
+    var onMove: ((Int, Int) -> Void)?
+    var onClick: ((Int) -> Void)?
+    /// The row being dragged, while a drag is on (rows use it to look picked up).
+    private(set) var draggedRow: Int?
+
+    override func mouseDown(with event: NSEvent) {
+        let start = convert(event.locationInWindow, from: nil)
+        let startRow = row(at: start)
+        guard startRow >= 0, let window else { super.mouseDown(with: event); return }
+        if event.clickCount == 2 {
+            if let doubleAction { NSApp.sendAction(doubleAction, to: target, from: self) }
+            return
+        }
+        var current = startRow
+        var dragging = false
+        var point = start
+        // Track until the button goes up (the usual AppKit pattern for custom dragging).
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic],
+                                          until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            if next.type == .leftMouseUp { break }
+            // Periodic events (for scrolling while the pointer rests at an edge) carry no position.
+            if next.type == .leftMouseDragged { point = convert(next.locationInWindow, from: nil) }
+            if !dragging {
+                guard abs(point.y - start.y) > 4 else { continue }
+                dragging = true
+                draggedRow = current
+                NSEvent.startPeriodicEvents(afterDelay: 0.05, withPeriod: 0.03)
+                noteRowAppearance()
+            }
+            // Only the vertical position matters; the row never leaves the list.
+            if let clip = enclosingScrollView?.contentView {
+                let visible = clip.documentVisibleRect
+                if point.y < visible.minY + 20 || point.y > visible.maxY - 20 {
+                    let step: CGFloat = point.y < visible.minY + 20 ? -8 : 8
+                    let maxY = max(0, bounds.height - visible.height)
+                    clip.scroll(to: NSPoint(x: 0, y: min(max(visible.minY + step, 0), maxY)))
+                    enclosingScrollView?.reflectScrolledClipView(clip)
+                }
+            }
+            let target = max(0, min(numberOfRows - 1, row(at: NSPoint(x: bounds.midX, y: min(max(point.y, 0), bounds.height - 1)))))
+            guard target >= 0, target != current else { continue }
+            onMove?(current, target)
+            current = target
+            draggedRow = current
+            noteRowAppearance()
+        }
+        if dragging {
+            NSEvent.stopPeriodicEvents()
+            draggedRow = nil
+            noteRowAppearance()
+        } else {
+            onClick?(startRow)
+        }
+    }
+
+    private func noteRowAppearance() {
+        enumerateAvailableRowViews { _, row in
+            (self.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.isLifted = row == self.draggedRow
+        }
+    }
+}
+
 final class WorkspaceRowView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("WorkspaceRow")
 
@@ -246,6 +293,17 @@ final class WorkspaceRowView: NSTableCellView {
     private let closeButton = Theme.iconButton("xmark", tooltip: "Close Workspace (⇧⌘W)", action: #selector(closeClicked), target: nil)
     private var active = false
     private var hovered = false { didSet { updateHover() } }
+    /// Picked up and being dragged: raised with a shadow, so it's clear which card is moving.
+    var isLifted = false {
+        didSet {
+            guard isLifted != oldValue else { return }
+            layer?.shadowOpacity = isLifted ? 0.45 : 0
+            layer?.shadowRadius = 10
+            layer?.shadowOffset = NSSize(width: 0, height: -3)
+            layer?.shadowColor = NSColor.black.cgColor
+            if isLifted { layer?.backgroundColor = Theme.panelRaised.cgColor } else { updateHover() }
+        }
+    }
     private var tracking: NSTrackingArea?
     var onClose: (() -> Void)?
 
