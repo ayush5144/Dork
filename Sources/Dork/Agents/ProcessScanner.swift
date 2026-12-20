@@ -36,6 +36,14 @@ enum ProcessScanner {
     }
 
     /// Executable path, arguments and environment of a process the user owns.
+    /// The process's start time (seconds), as in `Record.startTime`, or nil if it isn't running.
+    static func startTime(of pid: pid_t) -> Int? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Int(info.pbi_start_tvsec)
+    }
+
     static func arguments(of pid: pid_t) -> Arguments? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0

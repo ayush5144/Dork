@@ -1,6 +1,23 @@
 import AppKit
 
 /// A running Claude Code session, found in the process table.
+/// A process a Claude session started: an MCP server, a tool, a dev server, a shell command.
+struct SessionProcess: Sendable, Identifiable, Equatable {
+    let pid: pid_t
+    /// With `pid`, identifies the process (pids are reused once a process ends).
+    let startTime: Int
+    var id: pid_t { pid }
+    /// Short name: the program, or the script it runs (`node server.js` → `server.js`).
+    let name: String
+    /// The whole command line, shortened.
+    let command: String
+    let memory: UInt64
+    /// Ports it listens on (local servers).
+    let ports: [Int]
+    /// How deep under the Claude process (1 = started by Claude itself).
+    let depth: Int
+}
+
 struct AgentSession: Sendable, Identifiable {
     let pid: pid_t
     var id: pid_t { pid }
@@ -15,6 +32,8 @@ struct AgentSession: Sendable, Identifiable {
     let sessionID: String?
     let configDirectory: String?
     let lastActivity: Date
+    /// Everything it started, Claude's own children first (tree order).
+    var processes: [SessionProcess] = []
     /// Printed to its terminal in the last few seconds.
     let isWorking: Bool
 
@@ -143,6 +162,34 @@ final class AgentMonitor: NSObject {
         }
     }
 
+    /// Stops a process a session started, and everything it started in turn: asks politely (SIGTERM),
+    /// then forces (SIGKILL) whatever is still running 3 seconds later. Checks the start time first, so a
+    /// reused pid is never signalled.
+    func stop(_ process: SessionProcess, in session: AgentSession) {
+        // The process and the ones listed under it (deeper, until the next one at its depth or above).
+        var targets: [SessionProcess] = []
+        if let index = session.processes.firstIndex(of: process) {
+            targets.append(process)
+            for later in session.processes[(index + 1)...] {
+                guard later.depth > process.depth else { break }
+                targets.append(later)
+            }
+        }
+        func alive(_ target: SessionProcess) -> Bool {
+            ProcessScanner.startTime(of: target.pid) == target.startTime
+        }
+        for target in targets.reversed() where alive(target) { kill(target.pid, SIGTERM) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            MainActor.assumeIsolated {
+                for target in targets where alive(target) { kill(target.pid, SIGKILL) }
+                self?.refresh()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
     func forgetClosed(_ item: ClosedSession) {
         closed.removeAll { $0.id == item.id }
         NotificationCenter.default.post(name: Self.didUpdate, object: nil)
@@ -178,6 +225,32 @@ final class AgentScanner: @unchecked Sendable {
     }
 
     private var known: [Key: Known] = [:]
+    /// Name and command line per process (they don't change once it runs).
+    private var descriptions: [Key: (String, String)] = [:]
+
+    /// `node /x/server.js --port 3000` → ("server.js", "node server.js --port 3000").
+    private func describe(_ record: ProcessScanner.Record) -> (String, String) {
+        let key = Key(pid: record.pid, start: record.startTime)
+        if let cached = descriptions[key] { return cached }
+        let args = ProcessScanner.arguments(of: record.pid)
+        let program = ((args?.arguments.first ?? args?.executablePath ?? "?") as NSString).lastPathComponent
+        let rest = Array((args?.arguments ?? []).dropFirst())
+        // For interpreters, the script is the interesting part.
+        let interpreters: Set<String> = ["node", "python", "python3", "bun", "deno", "ruby", "sh", "bash", "zsh", "npx", "uv", "uvx"]
+        var name = program
+        let shells: Set<String> = ["sh", "bash", "zsh", "-sh", "-bash", "-zsh"]
+        if shells.contains(program), rest.contains("-c") {
+            // `zsh -c '<script>'`: the script is code, not a name (what it runs is listed under it).
+            name = "shell"
+        } else if interpreters.contains(program), let script = rest.first(where: { !$0.hasPrefix("-") }) {
+            name = (script as NSString).lastPathComponent
+        }
+        let command = ([program] + rest.map { $0.hasPrefix("/") ? ($0 as NSString).lastPathComponent : $0 })
+            .joined(separator: " ")
+        let result = (name, String(command.prefix(200)))
+        descriptions[key] = result
+        return result
+    }
     private var sessionIDs: [Key: String] = [:]
     /// Which Dork tab a process belongs to (from DORK_TAB_ID), cached per process.
     private var tabOf: [Key: UUID?] = [:]
@@ -199,6 +272,7 @@ final class AgentScanner: @unchecked Sendable {
         known = known.filter { live.contains($0.key) }
         sessionIDs = sessionIDs.filter { live.contains($0.key) }
         tabOf = tabOf.filter { live.contains($0.key) }
+        descriptions = descriptions.filter { live.contains($0.key) }
 
         var git: [String: GitInfo] = [:]
         for directory in directories { git[directory] = GitInfo.read(for: directory) }
@@ -251,12 +325,20 @@ final class AgentScanner: @unchecked Sendable {
 
             var memory: UInt64 = 0
             var helpers: [ProcessScanner.Record] = []
-            var stack = [record]
-            while let current = stack.popLast() {
-                memory += ProcessScanner.usage(of: current.pid)?.footprint ?? 0
-                for child in children[current.pid] ?? [] where !claudePIDs.contains(child.pid) {
+            var processes: [SessionProcess] = []
+            // Depth-first, so each helper is listed right under the process that started it.
+            var stack = [(record, 0)]
+            while let (current, depth) = stack.popLast() {
+                let footprint = ProcessScanner.usage(of: current.pid)?.footprint ?? 0
+                memory += footprint
+                if depth > 0 {
+                    let (name, command) = describe(current)
+                    processes.append(SessionProcess(pid: current.pid, startTime: current.startTime, name: name, command: command,
+                                                    memory: footprint, ports: ProcessScanner.listeningPorts(of: current.pid), depth: depth))
+                }
+                for child in (children[current.pid] ?? []).reversed() where !claudePIDs.contains(child.pid) {
                     helpers.append(child)
-                    stack.append(child)
+                    stack.append((child, depth + 1))
                 }
             }
 
@@ -285,6 +367,7 @@ final class AgentScanner: @unchecked Sendable {
                 sessionID: sessionIDs[key],
                 configDirectory: environment["CLAUDE_CONFIG_DIR"],
                 lastActivity: lastActivity,
+                processes: processes,
                 isWorking: isWorking
             )
         }

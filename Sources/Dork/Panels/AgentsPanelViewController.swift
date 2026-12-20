@@ -26,6 +26,9 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     private let modeControl = ThemedSegmentedControl(labels: ["Claude sessions", "All apps"], trackingMode: .selectOne, target: nil, action: nil)
     private let note = Theme.label("", size: 10.5, color: Theme.faint)
     private var buttonsHeight: NSLayoutConstraint?
+    /// Sessions whose processes are shown (by Claude's pid).
+    private var expanded: Set<pid_t> = []
+    static let processRowHeight: CGFloat = 24
 
     override func loadView() {
         let root = NSView()
@@ -181,6 +184,9 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if case .header = rows[row] { return 28 }
         if case .app = rows[row] { return 46 }
+        if case .session(let session) = rows[row], expanded.contains(session.pid) {
+            return 84 + CGFloat(max(session.processes.count, 1)) * Self.processRowHeight + 8
+        }
         return 84
     }
 
@@ -203,7 +209,7 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
         case .session(let session):
             let cell = AgentRowView()
             let maxMemory = AgentMonitor.shared.sessions.map(\.memory).max() ?? 1
-            cell.configureRunning(session, state: state(of: session), maxMemory: maxMemory, owner: self)
+            cell.configureRunning(session, state: state(of: session), maxMemory: maxMemory, expanded: expanded.contains(session.pid), owner: self)
             return cell
         case .closed(let item):
             let cell = AgentRowView()
@@ -213,6 +219,28 @@ final class AgentsPanelViewController: NSViewController, NSTableViewDataSource, 
     }
 
     // MARK: Actions
+
+    func toggleProcesses(_ session: AgentSession) {
+        if expanded.contains(session.pid) { expanded.remove(session.pid) } else { expanded.insert(session.pid) }
+        reload()
+    }
+
+    /// Stop asks first: stopping an MCP server or a dev server can break what Claude is doing.
+    func confirmStop(_ process: SessionProcess, in session: AgentSession) {
+        guard let window = view.window else { return }
+        let below = session.processes.drop { $0 != process }.dropFirst().prefix { $0.depth > process.depth }.count
+        let alert = NSAlert()
+        alert.messageText = "Stop “\(process.name)”?"
+        var text = process.command
+        if !process.ports.isEmpty { text += "\n\nListening on " + process.ports.map { ":\($0)" }.joined(separator: ", ") + "." }
+        if below > 0 { text += "\n\nIt started \(below) more process\(below == 1 ? "" : "es"), which stop too." }
+        alert.informativeText = text + "\n\nClaude keeps running; if it needs this again it may restart it."
+        alert.addButton(withTitle: "Stop")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { AgentMonitor.shared.stop(process, in: session) }
+        }
+    }
 
     func goTo(_ session: AgentSession) {
         guard let tabID = session.tabID, let tab = WorkspaceStore.shared.tab(id: tabID) else { return }
@@ -289,7 +317,7 @@ final class AgentRowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configureRunning(_ session: AgentSession, state: AgentState, maxMemory: UInt64, owner: AgentsPanelViewController) {
+    func configureRunning(_ session: AgentSession, state: AgentState, maxMemory: UInt64, expanded: Bool, owner: AgentsPanelViewController) {
         let monitor = AgentMonitor.shared
         dot.color = Theme.color(for: state)
         name.stringValue = monitor.title(for: session)
@@ -310,6 +338,43 @@ final class AgentRowView: NSView {
             buttons.addArrangedSubview(action("Go to Tab") { [weak owner] in owner?.goTo(session) })
         }
         buttons.addArrangedSubview(action("Close…", destructive: true) { [weak owner] in owner?.confirmClose([session]) })
+
+        // What the session started: a toggle with a short summary, and the list when open.
+        let count = session.processes.count
+        let ports = session.processes.flatMap(\.ports)
+        var summary = count == 0 ? "No processes" : "\(count) process\(count == 1 ? "" : "es")"
+        if !ports.isEmpty { summary += " · " + ports.prefix(3).map { ":\($0)" }.joined(separator: " ") + (ports.count > 3 ? "…" : "") }
+        let toggle = ClosureButton(title: summary) { [weak owner] in owner?.toggleProcesses(session) }
+        toggle.isBordered = false
+        toggle.font = Theme.font(11)
+        toggle.contentTintColor = Theme.muted
+        toggle.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: expanded ? "Hide processes" : "Show processes")
+        toggle.imagePosition = .imageLeading
+        toggle.imageScaling = .scaleProportionallyDown
+        toggle.toolTip = expanded ? "Hide processes" : "Show the processes this session started"
+        toggle.setAccessibilityLabel(summary)
+        buttons.addArrangedSubview(toggle)
+
+        guard expanded else { return }
+        let list = NSStackView()
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 0
+        list.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(list)
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            list.topAnchor.constraint(equalTo: topAnchor, constant: 84),
+        ])
+        if session.processes.isEmpty {
+            list.addArrangedSubview(Theme.label("Claude hasn't started any processes.", size: 11, color: Theme.faint))
+        }
+        for process in session.processes {
+            let row = SessionProcessRowView(process: process, onStop: { [weak owner] in owner?.confirmStop(process, in: session) })
+            list.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+        }
     }
 
     func configureClosed(_ item: ClosedSession, owner: AgentsPanelViewController) {
@@ -332,6 +397,57 @@ final class AgentRowView: NSView {
         if destructive { button.contentTintColor = Theme.needsYou }
         return button
     }
+}
+
+/// One process under a session: name (indented by depth), ports as links, memory, Stop.
+@MainActor
+final class SessionProcessRowView: NSView {
+    init(process: SessionProcess, onStop: @escaping () -> Void) {
+        super.init(frame: .zero)
+        toolTip = "pid \(process.pid) · \(process.command)"
+        let name = Theme.label(process.name, size: 11.5)
+        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let memory = Theme.label(Format.memory(process.memory), size: 11, color: Theme.muted, mono: true)
+        memory.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let stop = ClosureButton(title: "", handler: onStop)
+        stop.isBordered = false
+        stop.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: "Stop \(process.name)")
+        stop.contentTintColor = Theme.needsYou
+        stop.toolTip = "Stop \(process.name)"
+        let ports = NSStackView()
+        ports.spacing = 4
+        for port in process.ports {
+            let link = ClosureButton(title: ":\(port)") {
+                if let url = URL(string: "http://localhost:\(port)") { NSWorkspace.shared.open(url) }
+            }
+            link.isBordered = false
+            link.font = Theme.mono(11)
+            link.contentTintColor = Theme.accent
+            link.toolTip = "Open http://localhost:\(port)"
+            ports.addArrangedSubview(link)
+        }
+        for view in [name, ports, memory, stop] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: AgentsPanelViewController.processRowHeight),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(min(process.depth - 1, 4)) * 12),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ports.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 6),
+            ports.centerYAnchor.constraint(equalTo: centerYAnchor),
+            memory.leadingAnchor.constraint(greaterThanOrEqualTo: ports.trailingAnchor, constant: 6),
+            memory.trailingAnchor.constraint(equalTo: stop.leadingAnchor, constant: -6),
+            memory.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stop.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stop.widthAnchor.constraint(equalToConstant: 18),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 
 /// One app: icon, name, memory, process count, relative bar.

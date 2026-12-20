@@ -16,6 +16,8 @@ import GhosttyKit
 ///   Uses a private pasteboard and catches the link, so the real clipboard and browser are untouched.
 /// - switchers: clicking the middle of each drawn segment (Files/Find/Agents/History, Claude sessions/All apps,
 ///   sort) selects that segment, with the right panel opened from its title-bar button.
+/// - stop: Stop in a session's process list ends the process and everything under it, forcing one
+///   that ignores SIGTERM, and never touches an unrelated process.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
 ///   holding it at the edge scrolls the row.
 /// - restore-setup, then restore-check (after Dork is killed): workspaces, tabs, names, splits, pane
@@ -36,6 +38,7 @@ enum SelfTest {
         if arguments[index + 1] == "git" { git(output: arguments[index + 2]); return }
         if arguments[index + 1] == "panes" { panes(output: arguments[index + 2]); return }
         if arguments[index + 1] == "paste" { paste(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-check" { restoreCheck(output: arguments[index + 2]); return }
@@ -531,6 +534,59 @@ enum SelfTest {
             lines.append(failed ? "FAIL" : "PASS")
             try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             exit(failed ? 1 : 0)
+        }
+    }
+
+    private static func stopProcesses(output: String) {
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func spawn(_ script: String) -> Process {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", script]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+            return p
+        }
+        // A "server" that ignores SIGTERM, with a child; and a bystander that must survive.
+        let server = spawn("sleep 120 & trap '' TERM; while :; do sleep 1; done")
+        let bystander = spawn("sleep 120")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            MainActor.assumeIsolated {
+                let records = ProcessScanner.userProcesses()
+                let child = records.first { $0.ppid == server.processIdentifier }
+                func entry(_ pid: pid_t, depth: Int) -> SessionProcess {
+                    SessionProcess(pid: pid, startTime: ProcessScanner.startTime(of: pid) ?? 0, name: "test", command: "test",
+                                   memory: 0, ports: [], depth: depth)
+                }
+                guard let child else { check("setup", false, "child not found"); return }
+                let processes = [entry(server.processIdentifier, depth: 1), entry(child.pid, depth: 2), entry(bystander.processIdentifier, depth: 1)]
+                let session = AgentSession(pid: 1, started: Date(), memory: 0, directory: "/", tabID: nil, paneID: nil, sessionID: nil,
+                                           configDirectory: nil, lastActivity: Date(), processes: processes, isWorking: false)
+                AgentMonitor.shared.stop(processes[0], in: session)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    MainActor.assumeIsolated {
+                        check("child stops right away", ProcessScanner.startTime(of: child.pid) == nil, "child running: \(ProcessScanner.startTime(of: child.pid) != nil)")
+                        check("a process ignoring SIGTERM is still up at first", server.isRunning, "running: \(server.isRunning)")
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+                    MainActor.assumeIsolated {
+                        check("…and is forced to stop after 3 s", !server.isRunning, "running: \(server.isRunning)")
+                        check("nothing left of the stopped tree", ProcessScanner.startTime(of: child.pid) == nil, "child running: \(ProcessScanner.startTime(of: child.pid) != nil)")
+                        check("unrelated process untouched", bystander.isRunning, "running: \(bystander.isRunning)")
+                        bystander.terminate()
+                        lines.append(failed ? "FAIL" : "PASS")
+                        try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                        exit(failed ? 1 : 0)
+                    }
+                }
+            }
         }
     }
 

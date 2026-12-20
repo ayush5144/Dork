@@ -20,12 +20,24 @@ enum ViewDump {
             case "apps": #selector(MainSplitViewController.showAllApps(_:))
             case "history": #selector(MainSplitViewController.showHistory(_:))
             case "split": #selector(MainSplitViewController.splitRight(_:))
+            case "processes": #selector(MainSplitViewController.showAgents(_:))
             default: nil
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 MainActor.assumeIsolated {
                     if let selector, let split = NSApp.windows.first(where: { $0.contentViewController is MainSplitViewController })?.contentViewController {
                         split.perform(selector, with: nil)
+                        // "processes": also open the biggest session's process list once the scan has run.
+                        if arguments[showIndex + 1] == "processes" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                MainActor.assumeIsolated {
+                                    let biggest = AgentMonitor.shared.sessions.max { $0.processes.count < $1.processes.count }
+                                    if let biggest, let panel = (split as? MainSplitViewController)?.rightPanel.agentsPanel {
+                                        panel.toggleProcesses(biggest)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

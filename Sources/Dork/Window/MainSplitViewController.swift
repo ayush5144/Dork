@@ -6,7 +6,7 @@ import AppKit
 final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation {
     private let sidebar = WorkspaceSidebarViewController()
     private(set) var terminalArea = TerminalAreaViewController()
-    private let rightPanel = RightPanelViewController()
+    private(set) var rightPanel = RightPanelViewController()
     // Plain items on purpose: the system sidebar/inspector styles add their own materials and
     // title-bar behavior on macOS 26, which painted over Dork's colors and hid controls.
     private lazy var sidebarItem = NSSplitViewItem(viewController: sidebar)
