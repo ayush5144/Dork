@@ -231,3 +231,12 @@
 - SelfTest: tabdrag, restore-setup/restore-check (hard kill)
 - architecture.md (center, split panes, restoring, crashes), checklist.md, CLAUDE.md (self-tests)
 
+## 2026-12-20 — Local (Dev Local in Dork), session processes, Quit apps, pausing, card dragging
+
+- Agents: per-session process tree with ports and Stop (AgentMonitor, SessionProcessRowView); All apps Quit / Force Quit (SystemMemory)
+- Sidebar: ReorderingTableView (vertical-only live reorder); Local entry above the memory bars
+- Pause / resume workspaces, Pause All and Quit ⌥⌘Q (WorkspaceStore, PausedWorkspace, saved with pausedAt); memory per tab
+- Local: LocalScanner, LocalMonitor, LocalPanelViewController, ProcessScanner socket/log helpers; right panel section ⇧⌘L
+- SelfTest: workspacedrag, stop, quitapps, pause, local
+- Docs: architecture (sidebar, right panel, Local, session processes, All apps, shortcuts), security (#4, #9), performance (#5), checklist, CLAUDE.md
+

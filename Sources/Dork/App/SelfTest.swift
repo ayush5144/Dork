@@ -1089,10 +1089,14 @@ enum SelfTest {
                             check("\(name): each drawn label selects itself", ok, results.joined(separator: ", "))
                         }
                         let all = controls(in: content)
-                        guard let sections = all.first(where: { $0.segmentCount == 4 }) else { check("found switchers", false, "none"); return }
+                        guard let sections = all.first(where: { $0.label(forSegment: 0) == "Files" }) else {
+                            check("found switchers", false, "none")
+                            try? (lines + ["FAIL"]).joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+                            exit(1)
+                        }
                         check("switchers take the first click in an inactive window", sections.acceptsFirstMouse(for: nil),
                               "accepts first click: \(sections.acceptsFirstMouse(for: nil)) (window active now: \(window.isKeyWindow))")
-                        run(sections, name: "Files/Find/Agents/History")
+                        run(sections, name: (0..<sections.segmentCount).compactMap { sections.label(forSegment: $0) }.joined(separator: "/"))
                         // Back to Agents by clicking it, then its own switchers.
                         if let agents = sections.drawnSegmentFrames[safe: 2] { click(sections, at: NSPoint(x: agents.midX, y: agents.midY)) }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

@@ -10,7 +10,7 @@ Dork exists to stay fast and light. These rules come first; a feature that break
 2. **Draw only when something changes.** Nothing redraws while the screen is still.
 3. **Hidden tabs don't draw.** Their processes keep running, but rendering stops until they are visible.
 4. **Cap scrollback per tab** (default 20 MB, see [architecture.md](architecture.md#scrollback-and-history)). Read long history from the transcript on disk, not from RAM.
-5. **Agent tracking is cheap.** One process-table read every 5 seconds on a background queue (~2 ms); process arguments are read once per new process and cached. The per-app memory breakdown (~8 ms) only runs while Agents → All apps is open.
+5. **Agent tracking is cheap.** One process-table read every 5 seconds on a background queue (~2 ms); process arguments are read once per new process and cached. The per-app memory breakdown (~8 ms) only runs while Agents → All apps is open. Local's scan (every process's sockets, ~3 ms for ~500 processes) runs every 12 s in the background for the sidebar summary and every 3 s while Local is shown; Docker is asked (CLI, 4 s timeout) only while it's shown, at most every 8 s. `git status` for the `main*` marker runs off the scan, one at a time.
 6. **No snapshots.** Diffs come from `git diff` when asked for, never stored copies per turn.
 7. **Small, rotating logs.** Every file Dork writes has a size limit.
 

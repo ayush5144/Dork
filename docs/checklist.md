@@ -36,6 +36,10 @@ Work in this order. Each item ships on its own (build, docs, commit, push, insta
 
 - [x] **Uncommitted-changes marker** on workspace cards (`main*`): `git status` off the scan, one at a time, 3 s limit, proven by `--self-test git` (a git that hangs is cut off; the scan never waits).
 
+- [x] **Agents: session processes** (tree, ports, Stop) and **All apps: Quit / Force Quit**.
+- [x] **Workspace cards drag only up and down.**
+- [x] **Pause / resume workspaces**, and **Pause All and Quit** (⌥⌘Q).
+- [x] **Local** (Dev Local in Dork): servers, databases, Docker; whose they are; stop safely.
 - [ ] **Later:** notification history; using the Ghostty config (themes, fonts); custom keyboard shortcuts; a command-line tool to control Dork.
 - [x] **App icon**: a happy nerd, `>` `<` eyes in taped-up specs, underscore smile (`Window/IconRenderer.swift`, also used for the themed Dock icon).
 
