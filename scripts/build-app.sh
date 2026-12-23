@@ -43,7 +43,8 @@ codesign --force --deep --sign - $APP
 echo "Built $APP ($(du -sh $APP | cut -f1))"
 
 # Whether the installed Dork is running. (pgrep -f can't see it on some Macs; ps can.)
-dork_running() { ps -axo comm= | grep -qx "/Applications/Dork.app/Contents/MacOS/Dork"; }
+# (Not grep -q: it stops reading early, ps then fails with "broken pipe", and pipefail turned that into "not running".)
+dork_running() { ps -axo comm= | grep -x "/Applications/Dork.app/Contents/MacOS/Dork" >/dev/null; }
 
 if [[ ${1:-} == --install ]]; then
   # Ask a running Dork to quit (it asks you first if something is running) and wait for it.
