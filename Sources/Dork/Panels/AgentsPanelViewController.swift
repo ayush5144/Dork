@@ -603,4 +603,7 @@ final class ClosureMenuItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError("not used") }
 
     @objc private func run() { handler() }
+    #if DEBUG
+    func testRun() { handler() }
+    #endif
 }

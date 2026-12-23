@@ -267,3 +267,10 @@
 - build-app.sh: waits up to 2 minutes for Dork to quit (the 10 s wait gave up while Dork was asking)
 - SelfTest workspacedrag: reordering via moveWorkspace and the memory chevron; architecture.md, CLAUDE.md
 
+## 2026-12-23 — Tabs into new or other workspaces; several tabs at once
+
+- TabBarView: ⌘/⇧-click selection (highlighted), drags carry the selection ("3 tabs" badge), tab menu Move to New Workspace / Move to Workspace ▸
+- WorkspaceStore: moveTabs(toGroup:/splitting:/toWorkspace:), moveTabsToNewWorkspace; tabs moved to another workspace go at the end
+- Sidebar: drop on empty space = new workspace (dashed DropPlaceholderView); MainSplitViewController.dropTabs
+- SelfTest: tabstoworkspace; architecture.md (splits paragraph), checklist, CLAUDE.md
+

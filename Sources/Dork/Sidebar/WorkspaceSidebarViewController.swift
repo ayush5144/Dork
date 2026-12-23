@@ -20,6 +20,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         localHeight + footerHeight + (Settings.memoryBarsCollapsed ? 0 : memoryHeight)
     }
     private let localEntry = LocalEntryView()
+    /// Shown while tabs are dragged over empty sidebar space: dropping there makes a new workspace.
+    private let newWorkspaceDrop = DropPlaceholderView()
     private lazy var optionsButton = Theme.iconButton("pause.circle", tooltip: "Workspace options: pause all, resume all, new workspace…",
                                                       action: #selector(optionsClicked(_:)), target: self)
     private lazy var foldButton = Theme.iconButton("chevron.down", tooltip: "Hide Mac memory and Claude sessions",
@@ -105,7 +107,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         meter.onClickClaude = { NSApp.sendAction(#selector(MainSplitViewController.showAgents(_:)), to: nil, from: nil) }
 
         let header = Theme.label("WORKSPACES", size: 11, weight: .semibold, color: Theme.faint)
-        for view in [header, scroll, fade, frost] as [NSView] {
+        newWorkspaceDrop.isHidden = true
+        for view in [header, scroll, fade, frost, newWorkspaceDrop] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -299,14 +302,46 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
         return workspaces.indices.contains(row) ? workspaces[row] : nil
     }
 
-    /// Highlights the card a dragged tab would land on (nil: none).
-    func highlightDropTarget(at point: NSPoint?) {
+    /// Over the sidebar's list but not on a card (below the cards, or between them): a new workspace.
+    func isNewWorkspaceDrop(atWindowPoint point: NSPoint) -> Bool {
+        guard view.window != nil, workspace(atWindowPoint: point) == nil else { return false }
+        let local = view.convert(point, from: nil)
+        let list = scroll.frame
+        // Not over the frosted bottom area (Local, memory bars, footer).
+        let listArea = NSRect(x: list.minX, y: frost.frame.maxY, width: list.width, height: max(0, list.maxY - frost.frame.maxY))
+        return listArea.contains(local)
+    }
+
+    /// Highlights the card dragged tabs would land on, or the "new workspace" spot (nil: none).
+    func highlightDropTarget(at point: NSPoint?, count: Int = 1) {
+        let isNew = point.map(isNewWorkspaceDrop(atWindowPoint:)) ?? false
+        newWorkspaceDrop.isHidden = !isNew
+        if isNew {
+            newWorkspaceDrop.title = count > 1 ? "New workspace with \(count) tabs" : "New workspace with this tab"
+            placeNewWorkspaceDrop()
+        }
         let target = point.flatMap(workspace(atWindowPoint:))
         let workspaces = WorkspaceStore.shared.workspaces
         table.enumerateAvailableRowViews { _, row in
             let isTarget = workspaces.indices.contains(row) && workspaces[row] === target && target !== WorkspaceStore.shared.activeWorkspace
             (self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceRowView)?.isDropTarget = isTarget
         }
+    }
+
+    /// Right under the last card (or just above the bottom area when the list is long).
+    private func placeNewWorkspaceDrop() {
+        newWorkspaceDrop.translatesAutoresizingMaskIntoConstraints = true
+        let rows = table.numberOfRows
+        var top: CGFloat
+        if rows > 0 {
+            let last = table.convert(table.rect(ofRow: rows - 1), to: view)
+            top = last.minY - 6
+        } else {
+            top = scroll.frame.maxY - 6
+        }
+        let height: CGFloat = 46
+        top = max(top, frost.frame.maxY + height + 4)
+        newWorkspaceDrop.frame = NSRect(x: 10, y: top - height, width: view.bounds.width - 20, height: height)
     }
 
     /// The bottom-left button: options for all workspaces, opening upwards.
@@ -346,6 +381,18 @@ final class WorkspaceSidebarViewController: NSViewController, NSTableViewDataSou
     #if DEBUG
     var testMemoryBarsVisible: Bool { !meter.isHidden && (memoryBarsHeight?.constant ?? 0) > 0 }
     var testBottomAreaHeight: CGFloat { frostHeight?.constant ?? 0 }
+    var testNewWorkspaceDropVisible: Bool { !newWorkspaceDrop.isHidden }
+    /// A window point in empty list space, just under the last card.
+    var testEmptySpacePoint: NSPoint {
+        let rows = table.numberOfRows
+        let last = rows > 0 ? table.convert(table.rect(ofRow: rows - 1), to: view) : NSRect(x: 0, y: scroll.frame.maxY, width: view.bounds.width, height: 0)
+        return view.convert(NSPoint(x: view.bounds.midX, y: last.minY - 30), to: nil)
+    }
+    func testCardPoint(_ workspace: Workspace) -> NSPoint? {
+        guard let row = WorkspaceStore.shared.workspaces.firstIndex(where: { $0 === workspace }) else { return nil }
+        let rect = table.rect(ofRow: row)
+        return table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
     #endif
 
     @objc private func renameClicked() {
@@ -533,6 +580,34 @@ final class WorkspaceRowView: NSTableCellView {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     @objc private func closeClicked() { onClose?() }
+}
+
+/// A dashed "New workspace" box: where dragged tabs make a new workspace.
+@MainActor
+final class DropPlaceholderView: NSView {
+    private let label = Theme.label("", size: 12, weight: .medium, color: Theme.accent)
+    var title: String { get { label.stringValue } set { label.stringValue = "＋ " + newValue } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: Theme.cornerRadius, yRadius: Theme.cornerRadius)
+        Theme.accentFill.setFill()
+        path.fill()
+        Theme.accent.setStroke()
+        path.lineWidth = 1.5
+        path.setLineDash([5, 4], count: 2, phase: 0)
+        path.stroke()
+    }
 }
 
 /// The sidebar's way into Local: "Local · 2 dev servers · 1 database · 3 containers". Click opens it.

@@ -15,7 +15,12 @@ final class TabBarView: NSView {
     var onMove: ((Tab, Int) -> Void)?
     /// A tab dropped outside the bar: (tab, window point). The terminal area moves it to the workspace
     /// card under the pointer, if any.
-    var onDropOutside: ((Tab, NSPoint) -> Void)?
+    var onDropOutside: (([Tab], NSPoint) -> Void)?
+    /// Right-click → Move to New Workspace / Move to Workspace ▸ (the selected tabs, or the clicked one).
+    var onMoveToNewWorkspace: (([Tab]) -> Void)?
+    var onMoveToWorkspace: (([Tab], Workspace) -> Void)?
+    /// Tabs picked with ⌘-click / ⇧-click, besides the active one. Dragging one of them drags them all.
+    private var selectedIDs: Set<UUID> = []
     /// While dragging outside the bar: the window point (nil when the drag ends), to highlight a target.
     var onDragHover: ((NSPoint?) -> Void)?
 
@@ -77,7 +82,8 @@ final class TabBarView: NSView {
         while items.count > tabs.count { items.removeLast().removeFromSuperview() }
         while items.count < tabs.count {
             let item = TabItemView()
-            item.onSelect = { [weak self, weak item] in if let tab = item?.tab { self?.onSelect?(tab) } }
+            item.onClick = { [weak self, weak item] modifiers in if let tab = item?.tab { self?.click(tab, modifiers: modifiers) } }
+            item.onMenu = { [weak self, weak item] in item?.tab.flatMap { self?.menu(for: $0) } }
             item.onClose = { [weak self, weak item] in if let tab = item?.tab { self?.onClose?(tab) } }
             item.onRename = { [weak self, weak item] in if let tab = item?.tab { self?.onRename?(tab) } }
             item.onCloseOthers = { [weak self, weak item] in if let tab = item?.tab { self?.onCloseOthers?(tab) } }
@@ -86,8 +92,11 @@ final class TabBarView: NSView {
             strip.addSubview(item)
             items.append(item)
         }
+        selectedIDs = selectedIDs.intersection(tabs.map(\.id))
+        if selectedIDs.count < 2 { selectedIDs = [] }
         for (item, tab) in zip(items, tabs) {
             item.configure(tab: tab, active: tab.id == activeID)
+            item.isMultiSelected = selectedIDs.contains(tab.id)
         }
         needsLayout = true
         if activeChanged {
@@ -132,6 +141,66 @@ final class TabBarView: NSView {
         strip.scrollToVisible(item.frame.insetBy(dx: -8, dy: 0))
     }
 
+    // MARK: Selecting several tabs
+
+    /// Plain click: that tab (and nothing else selected). ⌘-click adds or removes a tab; ⇧-click selects
+    /// the range from the active tab. Dragging a selected tab drags the whole selection.
+    private func click(_ tab: Tab, modifiers: NSEvent.ModifierFlags) {
+        let order = items.compactMap(\.tab)
+        if modifiers.contains(.command) {
+            if selectedIDs.isEmpty, let active = activeID { selectedIDs = [active] }
+            if selectedIDs.contains(tab.id) { selectedIDs.remove(tab.id) } else { selectedIDs.insert(tab.id) }
+            if selectedIDs.count < 2 { selectedIDs = [] }
+            refreshSelection()
+            return
+        }
+        if modifiers.contains(.shift), let active = activeID, let from = order.firstIndex(where: { $0.id == active }),
+           let to = order.firstIndex(where: { $0 === tab }) {
+            selectedIDs = Set(order[min(from, to)...max(from, to)].map(\.id))
+            if selectedIDs.count < 2 { selectedIDs = [] }
+            refreshSelection()
+            return
+        }
+        selectedIDs = []
+        refreshSelection()
+        onSelect?(tab)
+    }
+
+    private func refreshSelection() {
+        for item in items { item.isMultiSelected = item.tab.map { selectedIDs.contains($0.id) } ?? false }
+    }
+
+    /// What a drag of `tab` carries: the selection (in order) when the tab is part of it, else the tab.
+    private func tabsToMove(with tab: Tab) -> [Tab] {
+        guard selectedIDs.contains(tab.id), selectedIDs.count > 1 else { return [tab] }
+        return items.compactMap(\.tab).filter { selectedIDs.contains($0.id) }
+    }
+
+    private func menu(for tab: Tab) -> NSMenu {
+        let tabs = tabsToMove(with: tab)
+        let many = tabs.count > 1
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("Rename Tab…") { [weak self] in self?.onRename?(tab) })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem(many ? "Move \(tabs.count) Tabs to New Workspace" : "Move to New Workspace") { [weak self] in
+            self?.onMoveToNewWorkspace?(tabs)
+        })
+        let others = WorkspaceStore.shared.workspaces.filter { $0 !== tab.workspace }
+        if !others.isEmpty {
+            let submenu = NSMenu()
+            for workspace in others {
+                submenu.addItem(ClosureMenuItem(workspace.displayName) { [weak self] in self?.onMoveToWorkspace?(tabs, workspace) })
+            }
+            let item = NSMenuItem(title: many ? "Move \(tabs.count) Tabs to Workspace" : "Move to Workspace", action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Close Tab") { [weak self] in self?.onClose?(tab) })
+        menu.addItem(ClosureMenuItem("Close Other Tabs") { [weak self] in self?.onCloseOthers?(tab) })
+        return menu
+    }
+
     @objc private func newTabClicked() { onNewTab?() }
     @objc private func splitRightClicked() { onSplit?(true) }
     @objc private func splitDownClicked() { onSplit?(false) }
@@ -144,8 +213,11 @@ final class TabBarView: NSView {
     // a workspace card, the tab moves to that workspace; dropped anywhere else, nothing happens.
 
     private var dragged: Tab?
+    /// Every tab the drag carries (the selection, or just the dragged tab).
+    private var draggedTabs: [Tab] = []
     /// The tab being dragged out of this bar, if any.
     var draggedTab: Tab? { dragged }
+    var draggedTabsForDrop: [Tab] { draggedTabs }
     private var dragPoint: NSPoint = .zero
     private var grabOffset: NSPoint = .zero
     private var ghost: NSWindow?
@@ -157,6 +229,7 @@ final class TabBarView: NSView {
     private func drag(_ tab: Tab, to windowPoint: NSPoint) {
         if dragged !== tab {
             dragged = tab
+            draggedTabs = tabsToMove(with: tab)
             beginDrag(tab, at: windowPoint)
         }
         dragPoint = windowPoint
@@ -182,7 +255,7 @@ final class TabBarView: NSView {
     private func beginDrag(_ tab: Tab, at windowPoint: NSPoint) {
         guard let item = items.first(where: { $0.tab === tab }), let window else { return }
         grabOffset = item.convert(windowPoint, from: nil)
-        item.alphaValue = 0.35
+        for other in items where other.tab.map({ t in draggedTabs.contains { $0 === t } }) == true { other.alphaValue = 0.35 }
         // The floating copy: a picture of the tab in a borderless, click-through window.
         let image = NSImage(size: item.bounds.size)
         if let rep = item.bitmapImageRepForCachingDisplay(in: item.bounds) {
@@ -202,6 +275,19 @@ final class TabBarView: NSView {
         view.layer?.masksToBounds = true
         view.layer?.backgroundColor = Theme.panelRaised.cgColor
         view.alphaValue = 0.92
+        if draggedTabs.count > 1 {
+            // "3 tabs" on the floating copy.
+            let badge = Theme.label("\(draggedTabs.count) tabs", size: 11, weight: .semibold, color: Theme.background)
+            badge.wantsLayer = true
+            badge.drawsBackground = true
+            badge.backgroundColor = Theme.accent
+            badge.layer?.cornerRadius = 7
+            badge.layer?.masksToBounds = true
+            badge.alignment = .center
+            badge.sizeToFit()
+            badge.frame = NSRect(x: item.bounds.width - badge.frame.width - 16, y: (item.bounds.height - 16) / 2, width: badge.frame.width + 10, height: 16)
+            view.addSubview(badge)
+        }
         panel.contentView = view
         window.addChildWindow(panel, ordered: .above)
         ghost = panel
@@ -279,18 +365,26 @@ final class TabBarView: NSView {
         ghost = nil
         insertionLine.removeFromSuperview()
         onDragHover?(nil)
+        let carried = draggedTabs
         defer {
             for item in items { item.alphaValue = 1 }
             dragged = nil
+            draggedTabs = []
         }
         guard let tab = dragged else { return }
         if isOverBar(windowPoint) {
-            guard let from = items.firstIndex(where: { $0.tab === tab }) else { return }
-            let slot = insertionIndex
-            let to = slot > from ? slot - 1 : slot
-            if to != from { onMove?(tab, to) }
+            // Within the row: the dragged tabs land together at the line, in their order.
+            var slot = insertionIndex
+            for moving in carried {
+                guard let from = items.compactMap(\.tab).firstIndex(where: { $0 === moving }) else { continue }
+                let to = slot > from ? slot - 1 : slot
+                if to != from { onMove?(moving, to) }
+                slot = (to >= from ? to : to) + 1
+            }
+            _ = tab
         } else {
-            onDropOutside?(tab, windowPoint)
+            selectedIDs = []
+            onDropOutside?(carried, windowPoint)
         }
     }
 
@@ -301,6 +395,13 @@ final class TabBarView: NSView {
     func testEndDrag() { endDrag(at: dragPoint) }
     func testEndDrag(atWindowPoint point: NSPoint) { endDrag(at: point) }
     var testGhostVisible: Bool { ghost?.isVisible == true }
+    func testClick(_ tab: Tab, modifiers: NSEvent.ModifierFlags) { click(tab, modifiers: modifiers) }
+    var testSelectedCount: Int { selectedIDs.count }
+    var testHighlighted: Int { items.filter(\.isMultiSelected).count }
+    func testMenuTitles(for tab: Tab) -> [String] { menu(for: tab).items.map(\.title).filter { !$0.isEmpty } }
+    func testMenuAction(_ title: String, for tab: Tab) {
+        (menu(for: tab).items.first { $0.title == title } as? ClosureMenuItem)?.testRun()
+    }
     var testInsertionShown: Bool { insertionLine.superview != nil && !insertionLine.isHidden }
     var testOrder: [Tab] { items.compactMap(\.tab) }
     var testScrollOffset: CGFloat { scroll.contentView.bounds.minX }
@@ -338,7 +439,11 @@ final class FlippedView: NSView {
 @MainActor
 final class TabItemView: NSView {
     private(set) var tab: Tab?
-    var onSelect: (() -> Void)?
+    /// A click (with its modifier keys: ⌘ / ⇧ pick several tabs).
+    var onClick: ((NSEvent.ModifierFlags) -> Void)?
+    var onMenu: (() -> NSMenu?)?
+    /// Picked with ⌘-click / ⇧-click: drawn highlighted; dragging it drags all picked tabs.
+    var isMultiSelected = false { didSet { if isMultiSelected != oldValue { needsDisplay = true } } }
     var onClose: (() -> Void)?
     var onRename: (() -> Void)?
     var onCloseOthers: (() -> Void)?
@@ -425,7 +530,13 @@ final class TabItemView: NSView {
         path.appendArc(withCenter: NSPoint(x: shape.maxX - radius, y: shape.maxY - radius), radius: radius, startAngle: 90, endAngle: 0, clockwise: true)
         path.line(to: NSPoint(x: shape.maxX, y: shape.minY))
         path.close()
-        if isActive || isHovered {
+        if isMultiSelected {
+            Theme.accentFill.setFill()
+            path.fill()
+            Theme.accent.withAlphaComponent(0.45).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        } else if isActive || isHovered {
             (isActive ? Theme.panelRaised : Theme.panelRaised.withAlphaComponent(0.5)).setFill()
             path.fill()
         }
@@ -456,7 +567,7 @@ final class TabItemView: NSView {
             onRename?()
             return
         }
-        onSelect?()
+        onClick?(event.modifierFlags)
         dragStart = event.locationInWindow
         draggedTab = tab
         isDragging = false
@@ -477,14 +588,7 @@ final class TabItemView: NSView {
         isDragging = false
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Rename Tab…", action: #selector(renameClicked), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Close Tab", action: #selector(closeClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Close Other Tabs", action: #selector(closeOthersClicked), keyEquivalent: "").target = self
-        return menu
-    }
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() ?? nil }
 
     @objc private func renameClicked() { onRename?() }
     @objc private func closeOthersClicked() { onCloseOthers?() }

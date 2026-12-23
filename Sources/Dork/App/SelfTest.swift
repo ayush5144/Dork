@@ -26,6 +26,8 @@ import GhosttyKit
 ///   Also Dev Local's classification rules.
 /// - stop: Stop in a session's process list ends the process and everything under it, forcing one
 ///   that ignores SIGTERM, and never touches an unrelated process.
+/// - tabstoworkspace: ⌘-click selects several tabs; dragged into empty sidebar space they make a new
+///   workspace; onto a card they move there; right-click Move to New Workspace.
 /// - groupdrag: dragging tabs between groups (splits): onto another group's tab row, onto the edge of
 ///   its terminal (a new split), into its middle; an emptied group disappears; pointless drops do nothing.
 /// - tabdrag: dragging a tab across several slots moves that tab (not the one its view shows next);
@@ -53,6 +55,7 @@ enum SelfTest {
         if arguments[index + 1] == "pause" { pauseWorkspace(output: arguments[index + 2]); return }
         if arguments[index + 1] == "local" { local(output: arguments[index + 2]); return }
         if arguments[index + 1] == "stop" { stopProcesses(output: arguments[index + 2]); return }
+        if arguments[index + 1] == "tabstoworkspace" { tabsToWorkspace(output: arguments[index + 2]); return }
         if arguments[index + 1] == "groupdrag" { groupDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "tabdrag" { tabDrag(output: arguments[index + 2]); return }
         if arguments[index + 1] == "restore-setup" { restoreSetup(output: arguments[index + 2]); return }
@@ -889,6 +892,74 @@ enum SelfTest {
                     }
                 }
             }
+        }
+    }
+
+    private static func tabsToWorkspace(output: String) {
+        let store = WorkspaceStore.shared
+        var lines: [String] = []
+        var failed = false
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "ok  " : "FAIL") \(name): \(detail)")
+            if !ok { failed = true }
+        }
+        func at(_ seconds: Double, _ step: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(step) }
+        }
+        func split() -> MainSplitViewController? {
+            NSApp.windows.first { $0.contentViewController is MainSplitViewController }?.contentViewController as? MainSplitViewController
+        }
+        func names(_ workspace: Workspace?) -> String { workspace?.tabs.map { $0.customTitle ?? "?" }.joined(separator: " ") ?? "-" }
+        var origin: Workspace?
+        at(1.5) {
+            guard let workspace = store.activeWorkspace, let first = workspace.tabs.first else { return }
+            origin = workspace
+            store.rename(workspace, to: "Origin")
+            store.rename(first, to: "T1")
+            for name in ["T2", "T3", "T4"] { store.addTab(to: workspace).map { store.rename($0, to: name) } }
+            store.select(first)
+        }
+        at(3.0) {
+            guard let workspace = origin, let group = workspace.focusedGroup, let sidebar = split()?.sidebar else { return }
+            let bar = group.view.tabBar
+            let t2 = group.tabs[1], t3 = group.tabs[2]
+            // ⌘-click T2 and T3 (T1 is active): T1 joins the selection first, so take it out again.
+            bar.testClick(t2, modifiers: .command)
+            bar.testClick(t3, modifiers: .command)
+            bar.testClick(group.tabs[0], modifiers: .command)
+            check("⌘-click selects tabs", bar.testSelectedCount == 2 && bar.testHighlighted == 2, "selected \(bar.testSelectedCount), highlighted \(bar.testHighlighted)")
+            // Drag T2 (carrying T3) into empty sidebar space.
+            let empty = sidebar.testEmptySpacePoint
+            bar.testDrag(t2, toWindowPoint: empty)
+            check("empty sidebar space shows the New workspace box", sidebar.testNewWorkspaceDropVisible, "shown: \(sidebar.testNewWorkspaceDropVisible)")
+            bar.testEndDrag(atWindowPoint: empty)
+            let created = store.activeWorkspace
+            check("dropped there: a new workspace with both tabs", created !== workspace && names(created) == "T2 T3" && names(workspace) == "T1 T4"
+                  && store.workspaces.firstIndex { $0 === created } == (store.workspaces.firstIndex { $0 === workspace } ?? -2) + 1
+                  && !sidebar.testNewWorkspaceDropVisible,
+                  "new: \(names(created)); origin: \(names(workspace)); workspaces \(store.workspaces.count)")
+        }
+        at(4.0) {
+            guard let workspace = origin, let created = store.workspaces.first(where: { $0 !== workspace }),
+                  let sidebar = split()?.sidebar else { return }
+            store.select(workspace)
+            // T4 onto the new workspace's card.
+            guard let group = workspace.focusedGroup, let card = sidebar.testCardPoint(created) else { return }
+            let t4 = group.tabs.last!
+            group.view.tabBar.testDrag(t4, toWindowPoint: card)
+            group.view.tabBar.testEndDrag(atWindowPoint: card)
+            check("dropped on a card: moves there", names(created) == "T2 T3 T4" && names(workspace) == "T1", "new: \(names(created)); origin: \(names(workspace))")
+            // Right-click → Move to New Workspace on T1: Origin is left empty and closes.
+            store.select(workspace)
+            guard let t1 = workspace.tabs.first else { return }
+            let titles = workspace.focusedGroup?.view.tabBar.testMenuTitles(for: t1) ?? []
+            check("tab menu has the move options", titles.contains("Move to New Workspace") && titles.contains("Move to Workspace"), titles.joined(separator: " | "))
+            workspace.focusedGroup?.view.tabBar.testMenuAction("Move to New Workspace", for: t1)
+            check("Move to New Workspace; emptied workspace closes", !store.workspaces.contains { $0 === workspace } && names(store.activeWorkspace) == "T1" && store.workspaces.count == 2,
+                  "workspaces: \(store.workspaces.map(names).joined(separator: " | "))")
+            lines.append(failed ? "FAIL" : "PASS")
+            try? lines.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            exit(failed ? 1 : 0)
         }
     }
 

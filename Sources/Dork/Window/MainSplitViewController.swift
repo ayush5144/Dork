@@ -162,14 +162,20 @@ final class MainSplitViewController: NSSplitViewController, NSMenuItemValidation
     /// Like cmux: closing a workspace always asks, since it closes all of its tabs at once.
     // MARK: Dragging tabs to workspaces
 
-    /// A tab dropped outside the tab bar: onto a workspace card moves it there; elsewhere, nothing.
-    func dropTab(_ tab: Tab, at windowPoint: NSPoint) {
-        guard !sidebarItem.isCollapsed, let target = sidebar.workspace(atWindowPoint: windowPoint) else { return }
-        WorkspaceStore.shared.moveTab(tab, toWorkspace: target)
+    /// Tabs dropped outside the terminals: onto a workspace card moves them there; onto empty space
+    /// in the sidebar makes a new workspace with them; anywhere else, nothing.
+    func dropTabs(_ tabs: [Tab], at windowPoint: NSPoint) {
+        guard !sidebarItem.isCollapsed, !tabs.isEmpty else { return }
+        if let target = sidebar.workspace(atWindowPoint: windowPoint) {
+            WorkspaceStore.shared.moveTabs(tabs, toWorkspace: target)
+        } else if sidebar.isNewWorkspaceDrop(atWindowPoint: windowPoint) {
+            WorkspaceStore.shared.moveTabsToNewWorkspace(tabs)
+        }
+        terminalArea.focusTerminal()
     }
 
-    func tabDragHover(at windowPoint: NSPoint?) {
-        sidebar.highlightDropTarget(at: sidebarItem.isCollapsed ? nil : windowPoint)
+    func tabDragHover(at windowPoint: NSPoint?, count: Int) {
+        sidebar.highlightDropTarget(at: sidebarItem.isCollapsed ? nil : windowPoint, count: count)
     }
 
     // MARK: Pausing

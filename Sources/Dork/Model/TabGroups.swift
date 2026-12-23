@@ -103,8 +103,8 @@ protocol TabGroupHost: AnyObject {
     func groupView(_ view: TabGroupView, close tab: Tab)
     func groupView(_ view: TabGroupView, rename tab: Tab)
     func groupView(_ view: TabGroupView, closeOthersThan tab: Tab)
-    func groupView(_ view: TabGroupView, dropped tab: Tab, at windowPoint: NSPoint)
-    func groupView(_ view: TabGroupView, draggingTab tab: Tab, at windowPoint: NSPoint?)
+    func groupView(_ view: TabGroupView, dropped tabs: [Tab], at windowPoint: NSPoint)
+    func groupView(_ view: TabGroupView, draggingTabs tabs: [Tab], at windowPoint: NSPoint?)
 }
 
 /// A group on screen: its tab bar on top, the active tab's terminal below. Dimmed while another group
@@ -157,10 +157,12 @@ final class TabGroupView: NSView {
         tabBar.onClose = { [weak self] tab in if let self { Self.host?.groupView(self, close: tab) } }
         tabBar.onRename = { [weak self] tab in if let self { Self.host?.groupView(self, rename: tab) } }
         tabBar.onCloseOthers = { [weak self] tab in if let self { Self.host?.groupView(self, closeOthersThan: tab) } }
-        tabBar.onDropOutside = { [weak self] tab, point in if let self { Self.host?.groupView(self, dropped: tab, at: point) } }
+        tabBar.onDropOutside = { [weak self] tabs, point in if let self { Self.host?.groupView(self, dropped: tabs, at: point) } }
+        tabBar.onMoveToNewWorkspace = { tabs in WorkspaceStore.shared.moveTabsToNewWorkspace(tabs) }
+        tabBar.onMoveToWorkspace = { tabs, workspace in WorkspaceStore.shared.moveTabs(tabs, toWorkspace: workspace) }
         tabBar.onDragHover = { [weak self] point in
             guard let self, let tab = self.tabBar.draggedTab else { return }
-            Self.host?.groupView(self, draggingTab: tab, at: point)
+            Self.host?.groupView(self, draggingTabs: self.tabBar.draggedTabsForDrop.isEmpty ? [tab] : self.tabBar.draggedTabsForDrop, at: point)
         }
     }
 

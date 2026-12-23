@@ -335,8 +335,60 @@ final class WorkspaceStore {
         if target.isPaused { resume(target) }
         let source = tab.workspace
         detach(tab)
-        insert(tab, into: target.focusedGroup ?? firstGroup(in: target), at: nil)
+        // At the end of its focused group, where it's easy to spot.
+        let group = target.focusedGroup ?? firstGroup(in: target)
+        insert(tab, into: group, at: group.tabs.count)
         finishMove(from: source, to: target)
+    }
+
+    // MARK: Moving several tabs (a ⌘-click selection)
+
+    /// Several tabs onto a group's row (at `index`, nil = end), keeping their order.
+    func moveTabs(_ tabs: [Tab], toGroup target: TabGroup, at index: Int?) {
+        var slot = index ?? target.tabs.count
+        for tab in tabs {
+            let before = target.tabs.firstIndex { $0 === tab }
+            moveTab(tab, toGroup: target, at: slot)
+            // Next one right after it (a tab already left of the slot didn't push it).
+            slot = (target.tabs.firstIndex { $0 === tab } ?? slot) + 1
+            _ = before
+        }
+    }
+
+    /// Several tabs onto a group's edge: a new split holding all of them.
+    func moveTabs(_ tabs: [Tab], splitting target: TabGroup, edge: NSRectEdge) {
+        guard let first = tabs.first else { return }
+        moveTab(first, splitting: target, edge: edge)
+        guard let group = first.group else { return }
+        for tab in tabs.dropFirst() { moveTab(tab, toGroup: group, at: group.tabs.count) }
+    }
+
+    func moveTabs(_ tabs: [Tab], toWorkspace target: Workspace) {
+        for tab in tabs { moveTab(tab, toWorkspace: target) }
+    }
+
+    /// Tabs dragged into empty sidebar space (or "Move to New Workspace"): a new workspace with them,
+    /// in the first tab's folder, named after its tab like any workspace.
+    @discardableResult
+    func moveTabsToNewWorkspace(_ tabs: [Tab]) -> Workspace? {
+        guard let first = tabs.first else { return nil }
+        let source = first.workspace
+        let workspace = Workspace(name: defaultName(for: first.cwd), folder: first.cwd)
+        let at = source.flatMap { s in workspaces.firstIndex { $0 === s } }.map { $0 + 1 } ?? workspaces.count
+        workspaces.insert(workspace, at: at)
+        let group = firstGroup(in: workspace)
+        for tab in tabs {
+            let from = tab.workspace
+            detach(tab)
+            insert(tab, into: group, at: group.tabs.count)
+            if let from, from !== workspace, from.tabs.isEmpty, !from.isPaused {
+                close(from)
+            }
+        }
+        group.activeTabID = first.id
+        activeWorkspaceID = workspace.id
+        changed()
+        return workspace
     }
 
     /// After a move: open the destination; a workspace left without tabs closes, like closing its

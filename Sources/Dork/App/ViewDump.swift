@@ -22,12 +22,29 @@ enum ViewDump {
             case "local": #selector(MainSplitViewController.showLocal(_:))
             case "split": #selector(MainSplitViewController.splitRight(_:))
             case "processes": #selector(MainSplitViewController.showAgents(_:))
+            case "tabdrop": #selector(MainSplitViewController.showFiles(_:))
             default: nil
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 MainActor.assumeIsolated {
                     if let selector, let split = NSApp.windows.first(where: { $0.contentViewController is MainSplitViewController })?.contentViewController {
                         split.perform(selector, with: nil)
+                        // "tabdrop": two tabs selected and dragged over empty sidebar space (frozen mid-drag).
+                        if arguments[showIndex + 1] == "tabdrop", let split = split as? MainSplitViewController {
+                            let store = WorkspaceStore.shared
+                            if let workspace = store.activeWorkspace {
+                                store.addTab(to: workspace); store.addTab(to: workspace)
+                                if let group = workspace.focusedGroup {
+                                    let bar = group.view.tabBar
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                        MainActor.assumeIsolated {
+                                            bar.testClick(group.tabs[1], modifiers: .command)
+                                            bar.testDrag(group.tabs[1], toWindowPoint: split.sidebar.testEmptySpacePoint)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         // "processes": also open the biggest session's process list once the scan has run.
                         if arguments[showIndex + 1] == "processes" {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {

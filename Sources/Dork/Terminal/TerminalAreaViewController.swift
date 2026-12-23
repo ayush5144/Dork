@@ -281,39 +281,39 @@ final class TerminalAreaViewController: NSViewController, TabGroupHost {
 
     /// A tab dragged out of its own row: preview where it would land (another group's row, the edge or
     /// middle of a group's terminal, or a workspace card).
-    func groupView(_ view: TabGroupView, draggingTab tab: Tab, at point: NSPoint?) {
+    func groupView(_ view: TabGroupView, draggingTabs tabs: [Tab], at point: NSPoint?) {
         let target = point.flatMap(groupView(atWindowPoint:))
         for group in WorkspaceStore.shared.activeWorkspace?.groups ?? [] {
-            if let target, target.0 === group, !isPointless(tab, target.0, target.1) {
+            if let target, target.0 === group, !isPointless(tabs, target.0, target.1) {
                 group.view.showDropPreview(target.1)
             } else {
                 group.view.hideDropPreview()
             }
         }
-        (parent as? MainSplitViewController)?.tabDragHover(at: target == nil ? point : nil)
+        (parent as? MainSplitViewController)?.tabDragHover(at: target == nil ? point : nil, count: tabs.count)
     }
 
     /// Dropping a tab where it already is (the middle of its own group, or splitting a group that holds
     /// only it) does nothing, so it isn't previewed either.
-    private func isPointless(_ tab: Tab, _ group: TabGroup, _ zone: TabDropZone) -> Bool {
-        guard tab.group === group else { return false }
+    private func isPointless(_ tabs: [Tab], _ group: TabGroup, _ zone: TabDropZone) -> Bool {
+        guard tabs.allSatisfy({ $0.group === group }) else { return false }
         if case .center = zone { return true }
-        if case .edge = zone { return group.tabs.count == 1 }
+        if case .edge = zone { return group.tabs.count == tabs.count }
         return false
     }
 
-    func groupView(_ view: TabGroupView, dropped tab: Tab, at point: NSPoint) {
+    func groupView(_ view: TabGroupView, dropped tabs: [Tab], at point: NSPoint) {
         for group in WorkspaceStore.shared.allGroups { group.view.hideDropPreview() }
-        (parent as? MainSplitViewController)?.tabDragHover(at: nil)
-        if let (group, zone) = groupView(atWindowPoint: point), !isPointless(tab, group, zone) {
+        (parent as? MainSplitViewController)?.tabDragHover(at: nil, count: 0)
+        if let (group, zone) = groupView(atWindowPoint: point), !isPointless(tabs, group, zone) {
             switch zone {
-            case .row(let slot): WorkspaceStore.shared.moveTab(tab, toGroup: group, at: slot)
-            case .center: WorkspaceStore.shared.moveTab(tab, toGroup: group, at: group.tabs.count)
-            case .edge(let edge): WorkspaceStore.shared.moveTab(tab, splitting: group, edge: edge)
+            case .row(let slot): WorkspaceStore.shared.moveTabs(tabs, toGroup: group, at: slot)
+            case .center: WorkspaceStore.shared.moveTabs(tabs, toGroup: group, at: group.tabs.count)
+            case .edge(let edge): WorkspaceStore.shared.moveTabs(tabs, splitting: group, edge: edge)
             }
             focusTerminal()
             return
         }
-        (parent as? MainSplitViewController)?.dropTab(tab, at: point)
+        (parent as? MainSplitViewController)?.dropTabs(tabs, at: point)
     }
 }
